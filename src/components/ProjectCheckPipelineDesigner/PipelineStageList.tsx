@@ -45,7 +45,7 @@ export default function PipelineStageList({
           No pipeline stages
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Add a stage to start building your check pipeline.
+          Add a stage to start building your dev pipeline.
         </Typography>
         <Button variant="outlined" startIcon={<AddIcon />} onClick={onAddStage}>
           Add first stage

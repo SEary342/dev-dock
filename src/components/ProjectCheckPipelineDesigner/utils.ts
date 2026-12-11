@@ -1,4 +1,4 @@
-import type { CheckPipelineStage, JobStatus, PipelineRun } from "./types"
+import type { JobStatus, PipelineRun } from "./types"
 
 export function createId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID()}`

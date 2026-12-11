@@ -290,6 +290,7 @@ function App() {
           onOpenContext={(context) => void openContextInVSCode(context)}
           onProjectTabChange={setProjectTab}
           onTogglePty={() => setPtyOpen((previous) => !previous)}
+          onSetActiveArea={setActiveArea}
         />
 
         <PrimaryWorkspace

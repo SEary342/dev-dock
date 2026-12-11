@@ -16,7 +16,7 @@ import {
 import AddIcon from "@mui/icons-material/Add"
 import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined"
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined"
-import devdockLogo from "../../assets/devdock-logo.png"
+import devdockLogo from "../../assets/devdock-logo.svg"
 import type { AppSettingsViewProps } from "./types"
 
 export default function AppSettingsView({ settings, onUpdateSettings }: AppSettingsViewProps) {

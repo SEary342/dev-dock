@@ -19,6 +19,7 @@ export default function ContextBar({
   onOpenContext,
   onProjectTabChange,
   onTogglePty,
+  onSetActiveArea,
 }: ContextBarProps) {
   return (
     <Box
@@ -109,7 +110,7 @@ export default function ContextBar({
                 iconPosition="start"
                 label="Operations"
               />
-              <Tab value="pipeline" label="Check Pipeline" />
+              <Tab value="pipeline" label="Dev Pipeline" />
               <Tab
                 value="settings"
                 icon={<TuneOutlinedIcon sx={{ fontSize: 16 }} />}

@@ -123,7 +123,7 @@ The current `DockerWorkspace` and `dockerMockData.ts` are deliberately UI-only m
 - [ ] Stream image-pull progress and followed container logs through a scoped Tauri channel/event associated with the requested operation/container; support cancellation and listener cleanup.
 - [ ] Keep Docker runtime state ephemeral. Do not persist containers, images, metrics, or logs in workbench configuration; query the selected Engine context on refresh and after actions.
 
-## 10. Project Check Pipeline Persistence & Execution
+## 10. Project Dev Pipeline Persistence & Execution
 
 `ProjectCheckPipelineDesigner` currently stores stage definitions in `App.tsx` memory, keyed by `repoName`, and simulates every job as passed after a timeout. Persist the definition per repository and execute its referenced operations through the same backend process manager as individual runs.
 

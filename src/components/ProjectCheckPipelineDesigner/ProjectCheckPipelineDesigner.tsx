@@ -112,15 +112,9 @@ export function ProjectCheckPipelineDesigner({
             justifyContent: "space-between",
           }}
         >
-          <Box>
-            <Typography variant="h6" sx={{ fontWeight: 600 }}>
-              Check pipeline
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              {context.repoName} · {context.branch}
-              {" · "}Stages run in order, operations run in parallel
-            </Typography>
-          </Box>
+          <Typography variant="h6" sx={{ fontWeight: 600 }}>
+            Dev Pipeline
+          </Typography>
 
           <Stack
             direction="row"

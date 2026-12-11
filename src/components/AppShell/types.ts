@@ -44,6 +44,7 @@ export type ContextBarProps = {
   onOpenContext: (context: WorkingContext) => void
   onProjectTabChange: (tab: ProjectTab) => void
   onTogglePty: () => void
+  onSetActiveArea: (area: ActiveArea) => void
 }
 
 export type PrimaryWorkspaceProps = {
