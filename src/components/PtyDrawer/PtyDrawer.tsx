@@ -1,14 +1,5 @@
 import { useState } from "react"
-import {
-  Box,
-  Chip,
-  IconButton,
-  Paper,
-  Tab,
-  Tabs,
-  Tooltip,
-  Typography,
-} from "@mui/material"
+import { Box, Chip, IconButton, Paper, Tab, Tabs, Tooltip, Typography } from "@mui/material"
 import CloseIcon from "@mui/icons-material/Close"
 import DeleteSweepOutlinedIcon from "@mui/icons-material/DeleteSweepOutlined"
 import ExpandLessIcon from "@mui/icons-material/ExpandLess"
@@ -17,20 +8,8 @@ import OpenInFullIcon from "@mui/icons-material/OpenInFull"
 import CloseFullscreenIcon from "@mui/icons-material/CloseFullscreen"
 import StopIcon from "@mui/icons-material/Stop"
 import TerminalOutlinedIcon from "@mui/icons-material/TerminalOutlined"
-import type { RunStatus, TerminalRun, WorkingContext } from "../workbenchData"
-
-type PtyDrawerProps = {
-  open: boolean
-  onToggleOpen: () => void
-  runs: TerminalRun[]
-  activeRunId: string
-  onSelectRun: (runId: string) => void
-  onStopRun: (runId: string) => void
-  onClearRun: (runId: string) => void
-  onCloseRun: (runId: string) => void
-  activeContext: WorkingContext
-  onRunAdHoc: (command: string) => void
-}
+import type { RunStatus } from "../../types"
+import type { PtyDrawerProps } from "./types"
 
 const statusColorMap: Record<RunStatus, "info" | "success" | "error" | "default"> = {
   running: "info",
@@ -46,7 +25,7 @@ const statusLabelMap: Record<RunStatus, string> = {
   stopped: "Stopped",
 }
 
-export function PtyDrawer({
+export default function PtyDrawer({
   open,
   onToggleOpen,
   runs,

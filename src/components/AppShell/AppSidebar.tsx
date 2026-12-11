@@ -1,0 +1,453 @@
+import {
+  Badge,
+  Box,
+  Chip,
+  Collapse,
+  IconButton,
+  InputAdornment,
+  List,
+  ListItem,
+  ListItemButton,
+  ListItemIcon,
+  ListItemText,
+  TextField,
+  Tooltip,
+  Typography,
+} from "@mui/material"
+import CallSplitIcon from "@mui/icons-material/CallSplit"
+import ChevronLeftIcon from "@mui/icons-material/ChevronLeft"
+import CloseIcon from "@mui/icons-material/Close"
+import CodeIcon from "@mui/icons-material/Code"
+import CreateNewFolderOutlinedIcon from "@mui/icons-material/CreateNewFolderOutlined"
+import ExpandLessIcon from "@mui/icons-material/ExpandLess"
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore"
+import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined"
+import MenuIcon from "@mui/icons-material/Menu"
+import MoreVertIcon from "@mui/icons-material/MoreVert"
+import SearchIcon from "@mui/icons-material/Search"
+import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined"
+import ViewInArIcon from "@mui/icons-material/ViewInAr"
+import devdockIcon from "../../assets/devdock-icon.png"
+import type { AppSidebarProps } from "./types"
+
+const expandedWidth = 248
+const collapsedWidth = 54
+
+export default function AppSidebar({
+  open,
+  searchValue,
+  searchInputRef,
+  groups,
+  contexts,
+  filteredContexts,
+  expandedGroups,
+  activeArea,
+  activeContext,
+  runs,
+  scripts,
+  onToggleOpen,
+  onSearchChange,
+  onCreateGroup,
+  onToggleGroup,
+  onOpenGroupMenu,
+  onSelectContext,
+  onOpenContext,
+  onOpenContextMenu,
+  onSetActiveArea,
+}: AppSidebarProps) {
+  const renderContext = (context: (typeof contexts)[number]) => {
+    const selected = activeArea === "project" && activeContext.id === context.id
+    const isRunning = runs.some((run) => run.contextId === context.id && run.status === "running")
+    const button = (
+      <ListItemButton
+        selected={selected}
+        onClick={() => onSelectContext(context.id)}
+        sx={{
+          minHeight: open ? 40 : 38,
+          py: 0.5,
+          px: open ? 1 : 0,
+          pr: open ? 10 : 0,
+          justifyContent: open ? "flex-start" : "center",
+          pl: open ? 1 : 0,
+          width: "100%",
+          minWidth: 0,
+        }}
+      >
+        <ListItemIcon
+          sx={{
+            minWidth: open ? 28 : 0,
+            mr: open ? 1.25 : 0,
+            justifyContent: "center",
+            color: selected ? "primary.light" : "text.secondary",
+          }}
+        >
+          <Badge
+            color="info"
+            variant="dot"
+            invisible={!isRunning}
+            anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+          >
+            {context.isWorktree ? (
+              <CallSplitIcon sx={{ fontSize: 21 }} />
+            ) : (
+              <FolderOutlinedIcon sx={{ fontSize: 21 }} />
+            )}
+          </Badge>
+        </ListItemIcon>
+        {open && (
+          <ListItemText
+            sx={{ minWidth: 0 }}
+            primary={
+              <Typography variant="body2" noWrap sx={{ fontWeight: selected ? 600 : 500 }}>
+                {context.label}
+              </Typography>
+            }
+            secondary={context.branch}
+            slotProps={{
+              secondary: {
+                variant: "caption",
+                noWrap: true,
+                sx: { minWidth: 0, fontFamily: "monospace", fontSize: "0.68rem" },
+              },
+            }}
+          />
+        )}
+      </ListItemButton>
+    )
+
+    return (
+      <ListItem
+        key={context.id}
+        disablePadding
+        sx={{
+          position: "relative",
+          minWidth: 0,
+          mb: 0.25,
+          "& .ctx-actions": { opacity: 0, transition: "opacity 120ms ease" },
+          "&:hover .ctx-actions, &:focus-within .ctx-actions": { opacity: 1 },
+        }}
+      >
+        {open ? (
+          <>
+            {button}
+            <Box
+              sx={{
+                position: "absolute",
+                top: "50%",
+                right: 4,
+                transform: "translateY(-50%)",
+                display: "flex",
+                alignItems: "center",
+                gap: 0.25,
+                zIndex: 1,
+              }}
+            >
+              <Tooltip title={`Open ${context.label} in VS Code`}>
+                <IconButton
+                  size="small"
+                  className="ctx-actions"
+                  aria-label={`Open ${context.label} in VS Code`}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    void onOpenContext(context)
+                  }}
+                  sx={{ p: 0, width: 36, height: 36 }}
+                >
+                  <CodeIcon sx={{ fontSize: 24 }} />
+                </IconButton>
+              </Tooltip>
+              <IconButton
+                size="small"
+                className="ctx-actions"
+                aria-label={`Actions for ${context.label}`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onOpenContextMenu(event.currentTarget, context)
+                }}
+                sx={{ p: 0, width: 36, height: 36 }}
+              >
+                <MoreVertIcon sx={{ fontSize: 24 }} />
+              </IconButton>
+            </Box>
+          </>
+        ) : (
+          <Tooltip
+            title={`${context.label} (${context.branch}) — ${context.path}`}
+            placement="right"
+            disableInteractive
+          >
+            {button}
+          </Tooltip>
+        )}
+      </ListItem>
+    )
+  }
+
+  return (
+    <Box
+      component="nav"
+      aria-label="Workspace navigation"
+      sx={{
+        width: open ? expandedWidth : collapsedWidth,
+        flexShrink: 0,
+        borderRight: 1,
+        borderColor: "divider",
+        bgcolor: "background.paper",
+        display: "flex",
+        flexDirection: "column",
+        transition: "width 160ms ease",
+        overflow: "hidden",
+      }}
+    >
+      <Box
+        sx={{
+          height: 44,
+          px: open ? 1.25 : 0.75,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: open ? "space-between" : "center",
+          borderBottom: 1,
+          borderColor: "divider",
+          flexShrink: 0,
+        }}
+      >
+        {open ? (
+          <>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+              <Box
+                component="img"
+                src={devdockIcon}
+                alt="DevDock"
+                sx={{ width: 26, height: 26, flexShrink: 0 }}
+              />
+              <Typography variant="subtitle2" noWrap sx={{ letterSpacing: "0.02em" }}>
+                DevDock
+              </Typography>
+            </Box>
+            <Tooltip title="Collapse sidebar">
+              <IconButton size="small" aria-label="Collapse sidebar" onClick={onToggleOpen}>
+                <ChevronLeftIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </>
+        ) : (
+          <Tooltip title="Expand sidebar" placement="right">
+            <IconButton
+              size="small"
+              aria-label="Expand sidebar"
+              onClick={onToggleOpen}
+              sx={{ p: 0.5 }}
+            >
+              <MenuIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
+      </Box>
+
+      <Box sx={{ p: 1, borderBottom: 1, borderColor: "divider", flexShrink: 0 }}>
+        {open ? (
+          <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
+            <TextField
+              fullWidth
+              size="small"
+              inputRef={searchInputRef}
+              placeholder="Filter repos & worktrees..."
+              value={searchValue}
+              onChange={(event) => onSearchChange(event.target.value)}
+              slotProps={{
+                htmlInput: { "aria-label": "Filter repositories and worktrees" },
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon sx={{ fontSize: 16, color: "text.secondary" }} />
+                    </InputAdornment>
+                  ),
+                  endAdornment: searchValue ? (
+                    <InputAdornment position="end">
+                      <IconButton
+                        size="small"
+                        aria-label="Clear filter"
+                        onClick={() => onSearchChange("")}
+                        sx={{ p: 0.25 }}
+                      >
+                        <CloseIcon sx={{ fontSize: 14 }} />
+                      </IconButton>
+                    </InputAdornment>
+                  ) : undefined,
+                },
+              }}
+            />
+            <Tooltip title="New custom group">
+              <IconButton
+                size="small"
+                aria-label="Create custom group"
+                onClick={onCreateGroup}
+                sx={{
+                  border: 1,
+                  borderColor: "divider",
+                  borderRadius: 1,
+                  width: 30,
+                  height: 30,
+                  flexShrink: 0,
+                }}
+              >
+                <CreateNewFolderOutlinedIcon sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Tooltip>
+          </Box>
+        ) : (
+          <Tooltip title="Filter repositories" placement="right">
+            <IconButton
+              size="small"
+              aria-label="Filter repositories"
+              onClick={() => {
+                onToggleOpen()
+                window.setTimeout(() => searchInputRef.current?.focus(), 180)
+              }}
+              sx={{ width: "100%" }}
+            >
+              <SearchIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
+      </Box>
+
+      <Box
+        sx={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", px: 0.75, py: 0.75 }}
+      >
+        {open ? (
+          groups.map((group) => {
+            const items = filteredContexts.filter((context) => context.groupId === group.id)
+            if (searchValue.trim() && items.length === 0) return null
+            const isExpanded = expandedGroups[group.id] ?? true
+
+            return (
+              <Box key={group.id} sx={{ mb: 1 }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    "& .group-actions": { opacity: 0, transition: "opacity 120ms ease" },
+                    "&:hover .group-actions, &:focus-within .group-actions": { opacity: 1 },
+                  }}
+                >
+                  <ListItemButton
+                    onClick={() => onToggleGroup(group.id)}
+                    sx={{ py: 0.35, px: 1, minHeight: 28, flex: 1 }}
+                  >
+                    <Typography variant="overline" color="text.secondary" noWrap sx={{ flex: 1 }}>
+                      {group.name} ({items.length})
+                    </Typography>
+                    {isExpanded ? (
+                      <ExpandLessIcon sx={{ fontSize: 16, color: "text.secondary" }} />
+                    ) : (
+                      <ExpandMoreIcon sx={{ fontSize: 16, color: "text.secondary" }} />
+                    )}
+                  </ListItemButton>
+                  <IconButton
+                    size="small"
+                    className="group-actions"
+                    aria-label={`Manage group ${group.name}`}
+                    onClick={(event) => onOpenGroupMenu(event.currentTarget, group)}
+                    sx={{ p: 0.25, mr: 0.25 }}
+                  >
+                    <MoreVertIcon sx={{ fontSize: 14 }} />
+                  </IconButton>
+                </Box>
+                <Collapse in={isExpanded} timeout="auto" unmountOnExit>
+                  <List dense disablePadding sx={{ mt: 0.25 }}>
+                    {items.length > 0 ? (
+                      items.map(renderContext)
+                    ) : (
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: "block", px: 1.25, py: 0.5, fontStyle: "italic" }}
+                      >
+                        Empty group — use item menu to move repos here
+                      </Typography>
+                    )}
+                  </List>
+                </Collapse>
+              </Box>
+            )
+          })
+        ) : (
+          <List dense disablePadding>
+            {filteredContexts.map(renderContext)}
+          </List>
+        )}
+
+        {open && filteredContexts.length === 0 && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ display: "block", px: 1, py: 2 }}
+          >
+            No matching repositories or worktrees.
+          </Typography>
+        )}
+      </Box>
+
+      <Box component="hr" sx={{ m: 0, border: 0, borderTop: 1, borderColor: "divider" }} />
+
+      <List dense sx={{ p: 0.75, flexShrink: 0 }}>
+        {[
+          {
+            area: "docker" as const,
+            label: "Docker",
+            icon: <ViewInArIcon sx={{ fontSize: 17 }} />,
+          },
+          {
+            area: "scripts" as const,
+            label: "Script Library",
+            icon: <CodeIcon sx={{ fontSize: 17 }} />,
+          },
+          {
+            area: "app-settings" as const,
+            label: "App Settings",
+            icon: <SettingsOutlinedIcon sx={{ fontSize: 17 }} />,
+          },
+        ].map((item) => (
+          <ListItem
+            key={item.area}
+            disablePadding
+            sx={{ mb: item.area === "app-settings" ? 0 : 0.25 }}
+          >
+            <Tooltip title={open ? "" : item.label} placement="right" disableInteractive>
+              <ListItemButton
+                selected={activeArea === item.area}
+                onClick={() => onSetActiveArea(item.area)}
+                sx={{
+                  minHeight: 34,
+                  px: open ? 1 : 0,
+                  justifyContent: open ? "flex-start" : "center",
+                }}
+              >
+                <ListItemIcon
+                  sx={{
+                    minWidth: 0,
+                    mr: open ? 1.25 : 0,
+                    justifyContent: "center",
+                    color: activeArea === item.area ? "primary.light" : "text.secondary",
+                  }}
+                >
+                  {item.icon}
+                </ListItemIcon>
+                {open && (
+                  <ListItemText
+                    primary={item.label}
+                    slotProps={{ primary: { variant: "body2" } }}
+                  />
+                )}
+                {open && item.area === "scripts" && (
+                  <Chip label={scripts.length} variant="outlined" />
+                )}
+              </ListItemButton>
+            </Tooltip>
+          </ListItem>
+        ))}
+      </List>
+    </Box>
+  )
+}

@@ -1,0 +1,113 @@
+type ContextGroupId = string
+
+export type WorkingContext = {
+  id: string
+  repoName: string
+  label: string
+  branch: string
+  path: string
+  commonGitDir: string
+  isWorktree: boolean
+  groupId: ContextGroupId
+  tags: string[]
+}
+
+export type ContextGroup = {
+  id: ContextGroupId
+  name: string
+}
+
+export type ScriptRuntime = "uv" | "bash" | "node"
+
+export type LibraryScript = {
+  id: string
+  name: string
+  relativePath: string
+  runtime: ScriptRuntime
+  description: string
+  dependencies: string[]
+}
+
+type OperationArgType = "text" | "number" | "boolean" | "select" | "path" | "dynamic"
+
+export type OperationArgValue = string | number | boolean
+
+export type OperationArg = {
+  key: string
+  label: string
+  flag: string
+  type: OperationArgType
+  defaultValue: OperationArgValue
+  description?: string
+  options?: string[]
+  providerName?: string
+  placeholder?: string
+}
+
+type OperationPreset = {
+  id: string
+  name: string
+  values: Record<string, OperationArgValue>
+}
+
+export type OperationCategory = "Quality" | "Dev" | "Build" | "Containers" | "Maintenance"
+
+export type OperationSource = "script-library" | "discovered" | "local-project" | "ad-hoc"
+
+export type DiscoveryOrigin =
+  | "package-json"
+  | "pyproject-poe"
+  | "pyproject-nox"
+  | "pyproject-taskipy"
+  | "makefile"
+  | "justfile"
+
+export type AdHocKind = "command" | "python" | "shell"
+
+export type Operation = {
+  id: string
+  name: string
+  category: OperationCategory
+  description: string
+  source: OperationSource
+  scriptId?: string
+  discoveredFrom?: DiscoveryOrigin
+  discoveredConfigFile?: string
+  discoveredTaskName?: string
+  hidden?: boolean
+  projectScriptPath?: string
+  projectRuntime?: ScriptRuntime | "executable"
+  adHocKind?: AdHocKind
+  adHocCommand?: string
+  ownerRepo?: string
+  mode: "one-shot" | "long-running"
+  destructive?: boolean
+  args: OperationArg[]
+  presets: OperationPreset[]
+}
+
+export type RunStatus = "running" | "success" | "failed" | "stopped"
+
+export type TerminalRun = {
+  id: string
+  operationId?: string
+  title: string
+  contextId: string
+  contextLabel: string
+  branch: string
+  workingDir: string
+  command: string
+  startedAt: string
+  status: RunStatus
+  duration: string
+  lines: string[]
+}
+
+export type GlobalSettings = {
+  discoveryFolders: string[]
+  scriptLibraryPath: string
+  uvBinary: string
+  scrollbackLines: number
+  confirmModifyingOps: boolean
+  autoExpandPtyOnRun: boolean
+}

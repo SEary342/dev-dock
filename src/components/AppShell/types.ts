@@ -1,0 +1,86 @@
+import type { RefObject } from "react"
+import type {
+  ContextGroup,
+  LibraryScript,
+  Operation,
+  TerminalRun,
+  WorkingContext,
+} from "../../types"
+import type { CheckPipelineStage } from "../ProjectCheckPipelineDesigner"
+
+export type ActiveArea = "project" | "scripts" | "docker" | "app-settings"
+export type ProjectTab = "operations" | "pipeline" | "settings"
+
+export type AppSidebarProps = {
+  open: boolean
+  searchValue: string
+  searchInputRef: RefObject<HTMLInputElement | null>
+  groups: ContextGroup[]
+  contexts: WorkingContext[]
+  filteredContexts: WorkingContext[]
+  expandedGroups: Record<string, boolean>
+  activeArea: ActiveArea
+  activeContext: WorkingContext
+  runs: TerminalRun[]
+  scripts: LibraryScript[]
+  onToggleOpen: () => void
+  onSearchChange: (value: string) => void
+  onCreateGroup: () => void
+  onToggleGroup: (groupId: string) => void
+  onOpenGroupMenu: (anchorEl: HTMLElement, group: ContextGroup) => void
+  onSelectContext: (contextId: string) => void
+  onOpenContext: (context: WorkingContext) => void
+  onOpenContextMenu: (anchorEl: HTMLElement, context: WorkingContext) => void
+  onSetActiveArea: (area: ActiveArea) => void
+}
+
+export type ContextBarProps = {
+  activeArea: ActiveArea
+  activeContext: WorkingContext
+  projectTab: ProjectTab
+  ptyOpen: boolean
+  runningCount: number
+  scriptLibraryPath: string
+  onOpenContext: (context: WorkingContext) => void
+  onProjectTabChange: (tab: ProjectTab) => void
+  onTogglePty: () => void
+}
+
+export type PrimaryWorkspaceProps = {
+  activeArea: ActiveArea
+  projectTab: ProjectTab
+  activeContext: WorkingContext
+  groups: ContextGroup[]
+  operations: Operation[]
+  scripts: LibraryScript[]
+  scriptLibraryPath: string
+  uvBinary: string
+  confirmModifyingOps: boolean
+  runs: TerminalRun[]
+  activeCheckPipeline: CheckPipelineStage[]
+  selectedScriptId: string
+  globalSettings: import("../../types").GlobalSettings
+  ptyOpen: boolean
+  activeRunId: string
+  onRunOperation: (
+    operation: Operation,
+    values: Record<string, import("../../types").OperationArgValue>,
+    command: string,
+  ) => void
+  onStopRun: (runId: string) => void
+  onClearRun: (runId: string) => void
+  onCloseRun: (runId: string) => void
+  onInspectScript: (scriptId: string) => void
+  onOpenRegisterDialog: () => void
+  onRemoveOperation: (operationId: string) => void
+  onToggleHidden: (operationId: string) => void
+  onChangeGroup: (contextId: string, groupId: string) => void
+  onChangePipeline: (stages: CheckPipelineStage[]) => void
+  onSelectScript: (scriptId: string) => void
+  onAddScript: (script: LibraryScript) => void
+  onOpenGlobalSettings: () => void
+  onUpdateGlobalSettings: (settings: import("../../types").GlobalSettings) => void
+  onTogglePty: () => void
+  onSelectRun: (runId: string) => void
+  onRunAdHoc: (command: string) => void
+}
