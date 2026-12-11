@@ -3,11 +3,9 @@ import {
   Box,
   Chip,
   IconButton,
-  InputAdornment,
   Paper,
   Tab,
   Tabs,
-  TextField,
   Tooltip,
   Typography,
 } from "@mui/material"
@@ -17,7 +15,6 @@ import ExpandLessIcon from "@mui/icons-material/ExpandLess"
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore"
 import OpenInFullIcon from "@mui/icons-material/OpenInFull"
 import CloseFullscreenIcon from "@mui/icons-material/CloseFullscreen"
-import PlayArrowIcon from "@mui/icons-material/PlayArrow"
 import StopIcon from "@mui/icons-material/Stop"
 import TerminalOutlinedIcon from "@mui/icons-material/TerminalOutlined"
 import type { RunStatus, TerminalRun, WorkingContext } from "../workbenchData"
@@ -58,22 +55,11 @@ export function PtyDrawer({
   onStopRun,
   onClearRun,
   onCloseRun,
-  activeContext,
-  onRunAdHoc,
 }: PtyDrawerProps) {
   const [tall, setTall] = useState(false)
-  const [adHocInput, setAdHocInput] = useState("")
 
   const activeRun = runs.find((run) => run.id === activeRunId) ?? runs[0] ?? null
   const runningCount = runs.filter((run) => run.status === "running").length
-
-  const submitAdHoc = (event: React.FormEvent) => {
-    event.preventDefault()
-    const trimmed = adHocInput.trim()
-    if (!trimmed) return
-    onRunAdHoc(trimmed)
-    setAdHocInput("")
-  }
 
   return (
     <Paper
@@ -265,52 +251,6 @@ export function PtyDrawer({
                 />
               ))}
             </Tabs>
-
-            <Box
-              component="form"
-              onSubmit={submitAdHoc}
-              sx={{ width: 280, flexShrink: 0, py: 0.4 }}
-            >
-              <TextField
-                fullWidth
-                size="small"
-                placeholder={`Ad hoc in ${activeContext.label}...`}
-                value={adHocInput}
-                onChange={(event) => setAdHocInput(event.target.value)}
-                slotProps={{
-                  htmlInput: {
-                    "aria-label": "Run ad hoc command",
-                    style: { fontFamily: "monospace", fontSize: 12, padding: "4px 6px" },
-                  },
-                  input: {
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <Typography
-                          variant="caption"
-                          color="text.secondary"
-                          sx={{ fontFamily: "monospace" }}
-                        >
-                          $
-                        </Typography>
-                      </InputAdornment>
-                    ),
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <IconButton
-                          type="submit"
-                          size="small"
-                          disabled={!adHocInput.trim()}
-                          aria-label="Execute ad hoc command"
-                          sx={{ p: 0.25 }}
-                        >
-                          <PlayArrowIcon sx={{ fontSize: 16 }} />
-                        </IconButton>
-                      </InputAdornment>
-                    ),
-                  },
-                }}
-              />
-            </Box>
           </Box>
 
           {/* Terminal surface (xterm.js placeholder) */}

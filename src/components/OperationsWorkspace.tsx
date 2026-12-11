@@ -25,20 +25,33 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material"
+import AddIcon from "@mui/icons-material/Add"
+import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome"
 import AutorenewIcon from "@mui/icons-material/Autorenew"
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircle"
 import CodeIcon from "@mui/icons-material/Code"
+import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined"
+import ErrorOutlineIcon from "@mui/icons-material/Error"
 import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined"
 import PlayArrowIcon from "@mui/icons-material/PlayArrow"
 import RestartAltIcon from "@mui/icons-material/RestartAlt"
 import SearchIcon from "@mui/icons-material/Search"
 import StopIcon from "@mui/icons-material/Stop"
+import StopCircleOutlinedIcon from "@mui/icons-material/StopCircleOutlined"
+import TerminalOutlinedIcon from "@mui/icons-material/TerminalOutlined"
+import VisibilityOffOutlinedIcon from "@mui/icons-material/VisibilityOffOutlined"
+import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined"
 import WarningAmberIcon from "@mui/icons-material/WarningAmber"
 import {
+  discoveryOriginLabels,
   dynamicProviders,
+  operationSourceLabels,
+  type DiscoveryOrigin,
   type LibraryScript,
   type Operation,
   type OperationArg,
   type OperationArgValue,
+  type RunStatus,
   type TerminalRun,
   type WorkingContext,
 } from "../workbenchData"
@@ -58,6 +71,103 @@ type OperationsWorkspaceProps = {
   ) => void
   onStopRun: (runId: string) => void
   onInspectScript: (scriptId: string) => void
+  onOpenRegisterDialog: () => void
+  onRemoveOperation: (operationId: string) => void
+  onToggleHidden: (operationId: string) => void
+}
+
+function getSourceBadgeText(op: Operation): string {
+  if (op.source === "discovered" && op.discoveredFrom) {
+    return discoveryOriginLabels[op.discoveredFrom]
+  }
+  return operationSourceLabels[op.source]
+}
+
+function formatDiscoveredCommand(
+  origin: DiscoveryOrigin | undefined,
+  taskName: string | undefined,
+  uvBinary: string,
+): string {
+  const task = taskName || "default"
+  switch (origin) {
+    case "package-json":
+      return `npm run ${task}`
+    case "pyproject-poe":
+      return `${uvBinary} run poe ${task}`
+    case "pyproject-nox":
+      return `${uvBinary} run nox -s ${task}`
+    case "pyproject-taskipy":
+      return `${uvBinary} run task ${task}`
+    case "makefile":
+      return `make ${task}`
+    case "justfile":
+      return `just ${task}`
+    default:
+      return task
+  }
+}
+
+function getRunStatusLabel(status: RunStatus): string {
+  switch (status) {
+    case "success":
+      return "Succeeded"
+    case "failed":
+      return "Failed"
+    case "running":
+      return "Running"
+    case "stopped":
+      return "Stopped"
+  }
+}
+
+function getRunStatusColor(status: RunStatus): "success" | "error" | "info" | "default" {
+  switch (status) {
+    case "success":
+      return "success"
+    case "failed":
+      return "error"
+    case "running":
+      return "info"
+    case "stopped":
+      return "default"
+  }
+}
+
+function getRunStatusTextColor(status: RunStatus): string {
+  switch (status) {
+    case "success":
+      return "success.main"
+    case "failed":
+      return "error.main"
+    case "running":
+      return "info.main"
+    case "stopped":
+      return "text.disabled"
+  }
+}
+
+function getRunStatusIcon(status: RunStatus) {
+  switch (status) {
+    case "success":
+      return <CheckCircleOutlineIcon fontSize="small" />
+    case "failed":
+      return <ErrorOutlineIcon fontSize="small" />
+    case "running":
+      return <AutorenewIcon fontSize="small" />
+    case "stopped":
+      return <StopCircleOutlinedIcon fontSize="small" />
+  }
+}
+
+function formatRunTimestamp(timestamp: string, compact = false): string {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return "Unknown time"
+  return date.toLocaleString(
+    undefined,
+    compact
+      ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
+      : undefined,
+  )
 }
 
 function buildArgDefaults(operation: Operation): Record<string, OperationArgValue> {
@@ -75,16 +185,6 @@ function formatCommandPreview(
   uvBinary: string,
   values: Record<string, OperationArgValue>,
 ): string {
-  const scriptPath = script
-    ? `${scriptLibraryPath}/${script.relativePath}`
-    : `${scriptLibraryPath}/${operation.scriptId}`
-  const prefix =
-    script?.runtime === "uv"
-      ? `${uvBinary} run ${scriptPath}`
-      : script?.runtime === "node"
-        ? `node ${scriptPath}`
-        : scriptPath
-
   const argParts: string[] = []
   for (const arg of operation.args) {
     const val = values[arg.key]
@@ -95,6 +195,49 @@ function formatCommandPreview(
       argParts.push(str.includes(" ") ? `${arg.flag} "${str}"` : `${arg.flag} ${str}`)
     }
   }
+
+  let prefix = ""
+  if (operation.source === "script-library") {
+    const scriptPath = script
+      ? `${scriptLibraryPath}/${script.relativePath}`
+      : `${scriptLibraryPath}/${operation.scriptId ?? "script"}`
+    prefix =
+      script?.runtime === "uv"
+        ? `${uvBinary} run ${scriptPath}`
+        : script?.runtime === "node"
+          ? `node ${scriptPath}`
+          : scriptPath
+  } else if (operation.source === "discovered") {
+    prefix = formatDiscoveredCommand(
+      operation.discoveredFrom,
+      operation.discoveredTaskName,
+      uvBinary,
+    )
+  } else if (operation.source === "local-project") {
+    const path = operation.projectScriptPath ?? "./script.sh"
+    const rt = operation.projectRuntime ?? "bash"
+    prefix =
+      rt === "uv"
+        ? `${uvBinary} run ${path}`
+        : rt === "node"
+          ? `node ${path}`
+          : rt === "bash"
+            ? `bash ${path}`
+            : path
+  } else {
+    const kind = operation.adHocKind ?? "command"
+    const raw = operation.adHocCommand ?? ""
+    if (kind === "command") {
+      prefix = raw.trim() || "echo"
+    } else if (kind === "python") {
+      const firstLine = raw.split("\n")[0]?.trim() || "..."
+      prefix = `${uvBinary} run - <<'PY' (${firstLine})`
+    } else {
+      const firstLine = raw.split("\n")[0]?.trim() || "..."
+      prefix = `bash -lc "${firstLine.replace(/"/g, '\\"')}"`
+    }
+  }
+
   return [prefix, ...argParts].join(" ")
 }
 
@@ -109,9 +252,13 @@ export function OperationsWorkspace({
   onRunOperation,
   onStopRun,
   onInspectScript,
+  onOpenRegisterDialog,
+  onRemoveOperation,
+  onToggleHidden,
 }: OperationsWorkspaceProps) {
   const [selectedOpId, setSelectedOpId] = useState(operations[0]?.id ?? "")
   const [opQuery, setOpQuery] = useState("")
+  const [showHidden, setShowHidden] = useState(false)
   const [argValuesByOp, setArgValuesByOp] = useState<
     Record<string, Record<string, OperationArgValue>>
   >({})
@@ -119,25 +266,54 @@ export function OperationsWorkspace({
   const [refreshingProvider, setRefreshingProvider] = useState<string | null>(null)
   const [confirmOp, setConfirmOp] = useState<Operation | null>(null)
 
+  const repoOperations = useMemo(
+    () => operations.filter((op) => !op.ownerRepo || op.ownerRepo === context.repoName),
+    [context.repoName, operations],
+  )
+
+  const hiddenCount = useMemo(
+    () => repoOperations.filter((op) => op.hidden).length,
+    [repoOperations],
+  )
+
+  const lastRunByOperation = useMemo(() => {
+    const latestRuns = new Map<string, TerminalRun>()
+    for (const run of runs) {
+      if (!run.operationId) continue
+      const current = latestRuns.get(run.operationId)
+      if (!current || Date.parse(run.startedAt) > Date.parse(current.startedAt)) {
+        latestRuns.set(run.operationId, run)
+      }
+    }
+    return latestRuns
+  }, [runs])
+
   const filteredOps = useMemo(() => {
     const q = opQuery.trim().toLowerCase()
-    if (!q) return operations
-    return operations.filter(
-      (op) =>
+    return repoOperations.filter((op) => {
+      if (!showHidden && op.hidden) return false
+      if (!q) return true
+      return (
         op.name.toLowerCase().includes(q) ||
         op.category.toLowerCase().includes(q) ||
-        op.description.toLowerCase().includes(q),
-    )
-  }, [opQuery, operations])
+        getSourceBadgeText(op).toLowerCase().includes(q) ||
+        op.description.toLowerCase().includes(q)
+      )
+    })
+  }, [opQuery, repoOperations, showHidden])
 
-  const selectedOp =
-    operations.find((op) => op.id === selectedOpId) ?? filteredOps[0] ?? operations[0] ?? null
+  const selectedOp = filteredOps.find((op) => op.id === selectedOpId) ?? filteredOps[0] ?? null
+  const selectedLastRun = selectedOp ? lastRunByOperation.get(selectedOp.id) : undefined
 
   const currentValues = selectedOp
     ? (argValuesByOp[selectedOp.id] ?? buildArgDefaults(selectedOp))
     : {}
 
-  const script = selectedOp ? scripts.find((item) => item.id === selectedOp.scriptId) : undefined
+  const script =
+    selectedOp?.source === "script-library"
+      ? scripts.find((item) => item.id === selectedOp.scriptId)
+      : undefined
+
   const commandPreview = selectedOp
     ? formatCommandPreview(selectedOp, script, scriptLibraryPath, uvBinary, currentValues)
     : ""
@@ -145,7 +321,9 @@ export function OperationsWorkspace({
   const activeRunForOp = selectedOp
     ? runs.find(
         (run) =>
-          run.contextId === context.id && run.title === selectedOp.name && run.status === "running",
+          run.contextId === context.id &&
+          run.operationId === selectedOp.id &&
+          run.status === "running",
       )
     : undefined
 
@@ -183,7 +361,8 @@ export function OperationsWorkspace({
 
   const triggerRun = (op: Operation) => {
     const values = argValuesByOp[op.id] ?? buildArgDefaults(op)
-    const opScript = scripts.find((item) => item.id === op.scriptId)
+    const opScript =
+      op.source === "script-library" ? scripts.find((item) => item.id === op.scriptId) : undefined
     const cmd = formatCommandPreview(op, opScript, scriptLibraryPath, uvBinary, values)
     if (op.destructive && confirmModifyingOps) {
       setConfirmOp(op)
@@ -346,7 +525,7 @@ export function OperationsWorkspace({
       {/* Operations list */}
       <Box
         sx={{
-          width: 264,
+          width: 272,
           flexShrink: 0,
           borderRight: 1,
           borderColor: "divider",
@@ -356,36 +535,77 @@ export function OperationsWorkspace({
         }}
       >
         <Box sx={{ p: 1.25, borderBottom: 1, borderColor: "divider" }}>
-          <TextField
-            fullWidth
-            size="small"
-            placeholder="Filter operations..."
-            value={opQuery}
-            onChange={(event) => setOpQuery(event.target.value)}
-            slotProps={{
-              htmlInput: { "aria-label": "Filter operations" },
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" sx={{ color: "text.secondary" }} />
-                  </InputAdornment>
-                ),
-              },
-            }}
-          />
+          <Box sx={{ display: "flex", gap: 0.75, alignItems: "center" }}>
+            <TextField
+              fullWidth
+              size="small"
+              placeholder="Filter operations..."
+              value={opQuery}
+              onChange={(event) => setOpQuery(event.target.value)}
+              slotProps={{
+                htmlInput: { "aria-label": "Filter operations" },
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon fontSize="small" sx={{ color: "text.secondary" }} />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+            <Tooltip title={`Register script or command in ${context.repoName}`}>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={onOpenRegisterDialog}
+                sx={{ minWidth: 0, px: 1, height: 32, flexShrink: 0 }}
+                aria-label="Register script or operation"
+              >
+                <AddIcon fontSize="small" />
+              </Button>
+            </Tooltip>
+          </Box>
+          {hiddenCount > 0 && (
+            <Box
+              sx={{
+                mt: 0.75,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <Chip
+                icon={
+                  showHidden ? (
+                    <VisibilityOutlinedIcon sx={{ fontSize: "14px !important" }} />
+                  ) : (
+                    <VisibilityOffOutlinedIcon sx={{ fontSize: "14px !important" }} />
+                  )
+                }
+                label={showHidden ? `Showing ${hiddenCount} hidden` : `${hiddenCount} hidden`}
+                variant={showHidden ? "filled" : "outlined"}
+                color={showHidden ? "info" : "default"}
+                onClick={() => setShowHidden((prev) => !prev)}
+                sx={{ cursor: "pointer" }}
+              />
+            </Box>
+          )}
         </Box>
 
         <List dense sx={{ flex: 1, overflow: "auto", p: 0.75 }}>
           {filteredOps.map((op) => {
+            const lastRun = lastRunByOperation.get(op.id)
             const opRunning = runs.some(
               (run) =>
-                run.contextId === context.id && run.title === op.name && run.status === "running",
+                run.contextId === context.id &&
+                run.operationId === op.id &&
+                run.status === "running",
             )
             return (
               <ListItem
                 key={op.id}
                 disablePadding
-                sx={{ mb: 0.25 }}
+                sx={{ mb: 0.25, opacity: op.hidden ? 0.55 : 1 }}
                 secondaryAction={
                   <Tooltip title={opRunning ? "Running" : `Quick run ${op.name}`}>
                     <IconButton
@@ -418,9 +638,26 @@ export function OperationsWorkspace({
                         {op.destructive && (
                           <WarningAmberIcon sx={{ fontSize: 14, color: "warning.main" }} />
                         )}
+                        {lastRun && (
+                          <Tooltip
+                            title={`Last run: ${getRunStatusLabel(lastRun.status)} at ${formatRunTimestamp(lastRun.startedAt)}`}
+                          >
+                            <Box
+                              component="span"
+                              aria-label={`Last run: ${getRunStatusLabel(lastRun.status)}`}
+                              sx={{ display: "inline-flex", color: getRunStatusTextColor(lastRun.status) }}
+                            >
+                              {getRunStatusIcon(lastRun.status)}
+                            </Box>
+                          </Tooltip>
+                        )}
                       </Box>
                     }
-                    secondary={`${op.category} • ${op.mode}`}
+                    secondary={`${getSourceBadgeText(op)}${op.hidden ? " • hidden" : ""}${
+                      lastRun
+                        ? ` • Last run: ${getRunStatusLabel(lastRun.status)} · ${formatRunTimestamp(lastRun.startedAt, true)}`
+                        : ""
+                    }`}
                     slotProps={{
                       secondary: { variant: "caption", noWrap: true },
                     }}
@@ -454,6 +691,12 @@ export function OperationsWorkspace({
                     color={selectedOp.mode === "long-running" ? "info" : "default"}
                     variant="outlined"
                   />
+                  <Chip
+                    label={getSourceBadgeText(selectedOp)}
+                    color={selectedOp.source === "script-library" ? "default" : "info"}
+                    variant="outlined"
+                  />
+                  {selectedOp.hidden && <Chip label="Hidden" variant="outlined" />}
                   {selectedOp.destructive && (
                     <Chip label="Modifies state" color="warning" variant="outlined" />
                   )}
@@ -461,7 +704,9 @@ export function OperationsWorkspace({
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
                   {selectedOp.description}
                 </Typography>
-                {script && (
+
+                {/* Source descriptor chip */}
+                {selectedOp.source === "script-library" && script && (
                   <Chip
                     icon={<CodeIcon sx={{ fontSize: "14px !important" }} />}
                     label={`${script.runtime} • ${script.relativePath}`}
@@ -470,9 +715,73 @@ export function OperationsWorkspace({
                     sx={{ mt: 1, fontFamily: "monospace", cursor: "pointer" }}
                   />
                 )}
+                {selectedOp.source === "discovered" && (
+                  <Chip
+                    icon={<AutoAwesomeIcon sx={{ fontSize: "14px !important" }} />}
+                    label={`${selectedOp.discoveredConfigFile ?? "manifest"} • task "${selectedOp.discoveredTaskName ?? ""}"`}
+                    variant="outlined"
+                    sx={{ mt: 1, fontFamily: "monospace" }}
+                  />
+                )}
+                {selectedOp.source === "local-project" && (
+                  <Chip
+                    icon={<FolderOpenOutlinedIcon sx={{ fontSize: "14px !important" }} />}
+                    label={`${selectedOp.projectRuntime ?? "bash"} • ${selectedOp.projectScriptPath}`}
+                    variant="outlined"
+                    sx={{ mt: 1, fontFamily: "monospace" }}
+                  />
+                )}
+                {selectedOp.source === "ad-hoc" && (
+                  <Chip
+                    icon={<TerminalOutlinedIcon sx={{ fontSize: "14px !important" }} />}
+                    label={
+                      selectedOp.adHocKind === "command"
+                        ? "Ad hoc command"
+                        : selectedOp.adHocKind === "python"
+                          ? "Ad hoc Python (uv)"
+                          : "Ad hoc Shell (.sh)"
+                    }
+                    variant="outlined"
+                    sx={{ mt: 1, fontFamily: "monospace" }}
+                  />
+                )}
               </Box>
 
-              <Box sx={{ flexShrink: 0, display: "flex", gap: 1 }}>
+              <Box sx={{ flexShrink: 0, display: "flex", gap: 1, alignItems: "center" }}>
+                {selectedOp.source === "discovered" && (
+                  <Tooltip
+                    title={
+                      selectedOp.hidden
+                        ? "Show discovered task in list"
+                        : "Hide discovered task from list"
+                    }
+                  >
+                    <IconButton
+                      size="small"
+                      aria-label={
+                        selectedOp.hidden ? "Show discovered task" : "Hide discovered task"
+                      }
+                      onClick={() => onToggleHidden(selectedOp.id)}
+                    >
+                      {selectedOp.hidden ? (
+                        <VisibilityOutlinedIcon fontSize="small" />
+                      ) : (
+                        <VisibilityOffOutlinedIcon fontSize="small" />
+                      )}
+                    </IconButton>
+                  </Tooltip>
+                )}
+                {selectedOp.ownerRepo && selectedOp.source !== "discovered" && (
+                  <Tooltip title="Unregister repo operation">
+                    <IconButton
+                      size="small"
+                      aria-label={`Unregister ${selectedOp.name}`}
+                      onClick={() => onRemoveOperation(selectedOp.id)}
+                    >
+                      <DeleteOutlinedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
                 {activeRunForOp ? (
                   <Button
                     variant="contained"
@@ -495,64 +804,140 @@ export function OperationsWorkspace({
               </Box>
             </Box>
 
+            <Paper
+              variant="outlined"
+              sx={{
+                p: 1.25,
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                flexWrap: "wrap",
+              }}
+            >
+              <Typography variant="overline" color="text.secondary">
+                Last run
+              </Typography>
+              {selectedLastRun ? (
+                <>
+                  <Chip
+                    size="small"
+                    icon={getRunStatusIcon(selectedLastRun.status)}
+                    label={getRunStatusLabel(selectedLastRun.status)}
+                    color={getRunStatusColor(selectedLastRun.status)}
+                    variant="outlined"
+                  />
+                  <Typography variant="body2">
+                    {formatRunTimestamp(selectedLastRun.startedAt)}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    in {selectedLastRun.contextLabel}
+                  </Typography>
+                </>
+              ) : (
+                <Typography variant="body2" color="text.secondary">
+                  Never run
+                </Typography>
+              )}
+            </Paper>
+
             {selectedOp.destructive && (
               <Alert severity="warning" variant="outlined" sx={{ py: 0.5 }}>
                 This operation may modify Git or workspace state. Review arguments before running.
               </Alert>
             )}
 
-            {/* Presets & Arguments */}
-            <Paper variant="outlined" sx={{ p: 2 }}>
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 1,
-                  mb: 1.5,
-                  flexWrap: "wrap",
-                }}
-              >
-                <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
-                  <Typography variant="overline" color="text.secondary" sx={{ mr: 0.5 }}>
-                    Presets
+            {/* Ad hoc Python/Shell script body preview */}
+            {selectedOp.source === "ad-hoc" &&
+              selectedOp.adHocKind !== "command" &&
+              selectedOp.adHocCommand && (
+                <Paper variant="outlined" sx={{ p: 1.5, bgcolor: "#090c10" }}>
+                  <Typography
+                    variant="overline"
+                    color="text.secondary"
+                    sx={{ display: "block", mb: 0.5 }}
+                  >
+                    {selectedOp.adHocKind === "python" ? "Ad Hoc Python Body" : "Ad Hoc Shell Body"}
                   </Typography>
-                  {selectedOp.presets.map((preset) => {
-                    const selected =
-                      (activePresetByOp[selectedOp.id] ?? selectedOp.presets[0]?.id) === preset.id
-                    return (
-                      <Chip
-                        key={preset.id}
-                        label={preset.name}
-                        color={selected ? "primary" : "default"}
-                        variant={selected ? "filled" : "outlined"}
-                        onClick={() => applyPreset(selectedOp, preset.id)}
-                      />
-                    )
-                  })}
-                </Box>
-                <Button
-                  size="small"
-                  startIcon={<RestartAltIcon fontSize="small" />}
-                  onClick={() => resetArgs(selectedOp)}
+                  <Box
+                    component="pre"
+                    sx={{
+                      m: 0,
+                      fontFamily:
+                        "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                      fontSize: "0.78rem",
+                      color: "#cbd5e1",
+                      whiteSpace: "pre-wrap",
+                    }}
+                  >
+                    {selectedOp.adHocCommand}
+                  </Box>
+                </Paper>
+              )}
+
+            {/* Presets & Arguments */}
+            {(selectedOp.args.length > 0 || selectedOp.presets.length > 0) && (
+              <Paper variant="outlined" sx={{ p: 2 }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 1,
+                    mb: 1.5,
+                    flexWrap: "wrap",
+                  }}
                 >
-                  Reset
-                </Button>
-              </Box>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
+                    <Typography variant="overline" color="text.secondary" sx={{ mr: 0.5 }}>
+                      Presets
+                    </Typography>
+                    {selectedOp.presets.length > 0 ? (
+                      selectedOp.presets.map((preset) => {
+                        const selected =
+                          (activePresetByOp[selectedOp.id] ?? selectedOp.presets[0]?.id) ===
+                          preset.id
+                        return (
+                          <Chip
+                            key={preset.id}
+                            label={preset.name}
+                            color={selected ? "primary" : "default"}
+                            variant={selected ? "filled" : "outlined"}
+                            onClick={() => applyPreset(selectedOp, preset.id)}
+                          />
+                        )
+                      })
+                    ) : (
+                      <Typography variant="caption" color="text.secondary">
+                        None saved
+                      </Typography>
+                    )}
+                  </Box>
+                  <Button
+                    size="small"
+                    startIcon={<RestartAltIcon fontSize="small" />}
+                    onClick={() => resetArgs(selectedOp)}
+                  >
+                    Reset
+                  </Button>
+                </Box>
 
-              <Divider sx={{ mb: 2 }} />
-
-              <Box
-                sx={{
-                  display: "grid",
-                  gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" },
-                  gap: 1.75,
-                  alignItems: "start",
-                }}
-              >
-                {selectedOp.args.map((arg) => renderArgControl(selectedOp, arg))}
-              </Box>
-            </Paper>
+                {selectedOp.args.length > 0 && (
+                  <>
+                    <Divider sx={{ mb: 2 }} />
+                    <Box
+                      sx={{
+                        display: "grid",
+                        gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" },
+                        gap: 1.75,
+                        alignItems: "start",
+                      }}
+                    >
+                      {selectedOp.args.map((arg) => renderArgControl(selectedOp, arg))}
+                    </Box>
+                  </>
+                )}
+              </Paper>
+            )}
 
             {/* Command Preview */}
             <Paper variant="outlined" sx={{ p: 1.5, bgcolor: "#090c10" }}>
@@ -615,7 +1000,10 @@ export function OperationsWorkspace({
             onClick={() => {
               if (confirmOp) {
                 const values = argValuesByOp[confirmOp.id] ?? buildArgDefaults(confirmOp)
-                const opScript = scripts.find((item) => item.id === confirmOp.scriptId)
+                const opScript =
+                  confirmOp.source === "script-library"
+                    ? scripts.find((item) => item.id === confirmOp.scriptId)
+                    : undefined
                 const cmd = formatCommandPreview(
                   confirmOp,
                   opScript,

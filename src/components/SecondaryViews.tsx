@@ -20,28 +20,37 @@ import AddIcon from "@mui/icons-material/Add"
 import CodeIcon from "@mui/icons-material/Code"
 import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined"
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined"
-import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined"
 import devdockLogo from "../assets/devdock-logo.png"
-import type {
-  GlobalSettings,
-  LibraryScript,
-  Operation,
-  ScriptRuntime,
-  WorkingContext,
+import {
+  discoveryOriginLabels,
+  operationSourceLabels,
+  type ContextGroup,
+  type GlobalSettings,
+  type LibraryScript,
+  type Operation,
+  type ScriptRuntime,
+  type WorkingContext,
 } from "../workbenchData"
 
 type ProjectSettingsPanelProps = {
   context: WorkingContext
+  groups: ContextGroup[]
   operations: Operation[]
-  onTogglePinned: (contextId: string) => void
+  onChangeGroup: (contextId: string, groupId: string) => void
+  onOpenRegisterDialog: () => void
+  onRemoveOperation: (operationId: string) => void
 }
 
 export function ProjectSettingsPanel({
   context,
+  groups,
   operations,
-  onTogglePinned,
+  onChangeGroup,
+  onOpenRegisterDialog,
+  onRemoveOperation,
 }: ProjectSettingsPanelProps) {
   const [envOverride, setEnvOverride] = useState("RUST_LOG=info")
+  const repoOps = operations.filter((op) => !op.ownerRepo || op.ownerRepo === context.repoName)
 
   return (
     <Box sx={{ p: 2, overflow: "auto", flex: 1, minHeight: 0 }}>
@@ -62,13 +71,20 @@ export function ProjectSettingsPanel({
                 Each Git repository and worktree runs operations in its own working directory.
               </Typography>
             </Box>
-            <Button
-              variant={context.groupId === "pinned" ? "outlined" : "contained"}
-              startIcon={<PushPinOutlinedIcon fontSize="small" />}
-              onClick={() => onTogglePinned(context.id)}
+            <TextField
+              select
+              size="small"
+              label="Sidebar Group"
+              value={context.groupId}
+              onChange={(event) => onChangeGroup(context.id, event.target.value)}
+              sx={{ minWidth: 160 }}
             >
-              {context.groupId === "pinned" ? "Unpin" : "Pin context"}
-            </Button>
+              {groups.map((group) => (
+                <MenuItem key={group.id} value={group.id}>
+                  {group.name}
+                </MenuItem>
+              ))}
+            </TextField>
           </Box>
           <Divider sx={{ mb: 1.5 }} />
           <Box
@@ -139,17 +155,59 @@ export function ProjectSettingsPanel({
         </Paper>
 
         <Paper variant="outlined" sx={{ p: 2 }}>
-          <Typography variant="subtitle1" gutterBottom>
-            Available Operations & Presets
-          </Typography>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 1,
+              mb: 1,
+            }}
+          >
+            <Typography variant="subtitle1">Registered Operations & Scripts</Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<AddIcon fontSize="small" />}
+              onClick={onOpenRegisterDialog}
+            >
+              Register Script
+            </Button>
+          </Box>
           <List dense disablePadding>
-            {operations.map((op) => (
-              <ListItem key={op.id} divider disableGutters>
+            {repoOps.map((op) => (
+              <ListItem
+                key={op.id}
+                divider
+                disableGutters
+                secondaryAction={
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                    <Chip
+                      label={
+                        op.source === "discovered" && op.discoveredFrom
+                          ? `Auto: ${discoveryOriginLabels[op.discoveredFrom]}`
+                          : op.ownerRepo
+                            ? `${operationSourceLabels[op.source]} (${op.ownerRepo})`
+                            : `${operationSourceLabels[op.source]} (Shared)`
+                      }
+                      variant="outlined"
+                    />
+                    {op.ownerRepo && op.source !== "discovered" && (
+                      <IconButton
+                        size="small"
+                        aria-label={`Unregister ${op.name}`}
+                        onClick={() => onRemoveOperation(op.id)}
+                      >
+                        <DeleteOutlinedIcon fontSize="small" />
+                      </IconButton>
+                    )}
+                  </Box>
+                }
+              >
                 <ListItemText
                   primary={op.name}
                   secondary={`${op.presets.length} preset${op.presets.length === 1 ? "" : "s"} • ${op.mode}`}
                 />
-                <Chip label={op.category} variant="outlined" />
               </ListItem>
             ))}
           </List>
@@ -202,7 +260,7 @@ export function ScriptLibraryView({
       name: trimmedName,
       relativePath: `custom/${trimmedName}`,
       runtime: newRuntime,
-      description: newDesc.trim() || "Custom centralized script.",
+      description: newDesc.trim() || "Custom Script Library entry.",
       dependencies: [],
     }
     onAddScript(created)
@@ -487,8 +545,8 @@ export function AppSettingsView({ settings, onUpdateSettings }: AppSettingsViewP
           <Box>
             <Typography variant="h6">DevDock Workbench</Typography>
             <Typography variant="body2" color="text.secondary">
-              Local-first desktop workbench for Git repositories, worktrees, centralized uv scripts,
-              and managed PTY execution.
+              Local-first desktop workbench for Git repositories and worktrees, with reusable
+              scripts from the Script Library and managed PTY execution.
             </Typography>
             <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>
               Config schema v1 • Local user-level JSON configuration
@@ -499,10 +557,10 @@ export function AppSettingsView({ settings, onUpdateSettings }: AppSettingsViewP
         {/* Global Script Library Settings */}
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="subtitle1" gutterBottom>
-            Global Script Library
+            Script Library
           </Typography>
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
-            Centralized script directory and runtime executable shared across all projects.
+            Script directory and runtime executable shared across all projects.
           </Typography>
           <Stack spacing={1.5}>
             <TextField

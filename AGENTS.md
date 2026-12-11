@@ -86,6 +86,20 @@ Support the needs of different command types:
 
 The execution layer should consistently handle working directory, executable, arguments, environment, output, exit status, duration, cancellation, and process cleanup.
 
+### Docker Management UI
+
+The Docker section is a lightweight local-environment management interface, not a replacement for Docker Desktop. The initial implementation is frontend-only and uses representative mock data kept separate from presentation components.
+
+- Provide a primary-navigation entry and views for containers, Compose projects, images, and container logs.
+- Show Docker connection status and summary counts for running containers, stopped containers, and images. Include useful empty, loading, and daemon-unavailable states.
+- Make the container list searchable by name or image and filterable by status. Show image, status/uptime, published ports, and Compose project or standalone ownership.
+- Selecting a container opens its details, including ID, image and tag, status, ports, created/started timestamps, basic configuration, and compact CPU, memory, network I/O, and block I/O values.
+- Include local-UI actions for start, stop, restart, pause/unpause, remove, and logs. Confirm destructive removal.
+- Provide a dedicated terminal-style mock log view with timestamps, follow and pause-scrolling controls, search, clear, copy, and a configurable recent-line count. Keep it independent of the command PTY implementation.
+- Group Compose containers by project and show running/stopped counts, associated containers, project start/stop/restart actions, and project logs. Distinguish standalone containers.
+- Show image repository/tag, ID, size, and creation date. Include mock pull and remove actions; image pull progress can be connected to Docker Engine later.
+- Keep all Docker actions local to UI state until Docker Engine integration is explicitly requested. Do not add Docker dependencies, Rust commands, or a new state-management library for the mock UI.
+
 ### Script Library
 
 The script library is intentionally centralized outside target repositories.
