@@ -2,6 +2,14 @@
 
 Implementation checklist for wiring the React frontend (`src/`) to the Rust / Tauri 2.0 backend (`src-tauri/`) per `AGENTS.md`.
 
+## Future Features
+
+- Language Breakdown bar
+- Contributer Breakdown
+- GitLab/Github integration
+- GitOx branch management
+- Branch creation / quick pull
+
 ---
 
 ## 1. Versioned User-Level Configuration & Persistence
@@ -240,7 +248,10 @@ This draft describes the durable user-level JSON aggregate, not a required datab
       "required": ["repository", "contextPath", "groupId"],
       "properties": {
         "repository": { "$ref": "#/$defs/RepositoryIdentity" },
-        "contextPath": { "type": "string", "description": "Canonical path of this repository/worktree context" },
+        "contextPath": {
+          "type": "string",
+          "description": "Canonical path of this repository/worktree context"
+        },
         "groupId": { "type": "string" }
       },
       "additionalProperties": true
@@ -284,11 +295,7 @@ This draft describes the durable user-level JSON aggregate, not a required datab
         "flag": { "type": "string" },
         "type": { "enum": ["text", "number", "boolean", "select", "path", "dynamic"] },
         "defaultValue": {
-          "oneOf": [
-            { "type": "string" },
-            { "type": "number" },
-            { "type": "boolean" }
-          ]
+          "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "boolean" }]
         },
         "options": { "type": "array", "items": { "type": "string" } },
         "providerName": { "type": "string" }
@@ -304,11 +311,7 @@ This draft describes the durable user-level JSON aggregate, not a required datab
         "values": {
           "type": "object",
           "additionalProperties": {
-            "oneOf": [
-              { "type": "string" },
-              { "type": "number" },
-              { "type": "boolean" }
-            ]
+            "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "boolean" }]
           }
         }
       },
