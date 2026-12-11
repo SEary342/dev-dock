@@ -39,7 +39,7 @@ Configuration should remain versioned so its structure can evolve without making
 ### Technology Stack
 
 - **Desktop application:** Tauri 2.0
-- **Frontend:** React, TypeScript, MUI, Vite+ 
+- **Frontend:** React, TypeScript, MUI, Vite+
 - **Backend:** Rust
 - **Terminal rendering:** xterm.js
 - **PTY management:** `portable-pty`
