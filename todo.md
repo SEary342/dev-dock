@@ -80,30 +80,30 @@ Implementation checklist for wiring the React frontend (`src/`) to the Rust / Ta
 
 ## 7. Process Execution, `portable-pty`, & Lifecycle Management
 
-- [ ] Add `portable-pty` to `src-tauri/Cargo.toml` and build a backend `ProcessManager` stored in Tauri-managed state.
-- [ ] Track active and recent runs keyed by `run_id`, `context_id`, `operation_id`, PID/PGID, and lifecycle status.
-- [ ] Spawn commands using executable + `Vec<String>` arguments directly (avoiding shell string interpolation / command injection):
-  - [ ] Set `cwd` to the active `WorkingContext` path (repository or worktree).
-  - [ ] Merge context-specific environment overrides safely.
-  - [ ] Resolve login-shell `PATH` on macOS/Linux (since GUI-launched desktop apps do not inherit interactive shell `PATH` for `uv`, `cargo`, `node`, `docker`, etc.).
-- [ ] Support both execution modes:
-  - [ ] PTY execution (`portable-pty`) with streamed output chunks via Tauri `Channel` or scoped events (`pty-output` keyed by `run_id`)—never buffering entire output in memory or sharing a single global stream.
-  - [ ] Ordinary non-PTY process capture where structured output is more appropriate.
-- [ ] Implement `resize_pty(run_id, cols, rows)` for xterm.js terminal resizing.
-- [ ] Implement `stop_run(run_id)` to terminate the full process group (`SIGTERM` followed by `SIGKILL` fallback on macOS/Linux) so child processes are never orphaned.
-- [ ] Hook Tauri window/app exit (`RunEvent::Exit`) to clean up all running child process groups on shutdown.
-- [ ] Wire `run_ad_hoc_command(context_id, command)` for ad hoc commands in the PTY drawer.
+- [x] Add `portable-pty` to `src-tauri/Cargo.toml` and build a backend `ProcessManager` stored in Tauri-managed state.
+- [x] Track active and recent runs keyed by `run_id`, `context_id`, `operation_id`, PID/PGID, and lifecycle status.
+- [x] Spawn commands using executable + `Vec<String>` arguments directly (avoiding shell string interpolation / command injection):
+  - [x] Set `cwd` to the active `WorkingContext` path (repository or worktree).
+  - [x] Merge context-specific environment overrides safely.
+  - [x] Resolve login-shell `PATH` on macOS/Linux (since GUI-launched desktop apps do not inherit interactive shell `PATH` for `uv`, `cargo`, `node`, `docker`, etc.).
+- [x] Support both execution modes:
+  - [x] PTY execution (`portable-pty`) with streamed output chunks via Tauri `Channel` keyed by `run_id`.
+  - [x] Ordinary non-PTY process capture where structured output is more appropriate.
+- [x] Implement `resize_pty(run_id, cols, rows)` for xterm.js terminal resizing.
+- [x] Implement `stop_run(run_id)` to terminate the full process group (`SIGTERM` followed by `SIGKILL` fallback on macOS/Linux) so child processes are never orphaned.
+- [x] Hook Tauri window/app exit (`RunEvent::Exit`) to clean up all running child process groups on shutdown.
+- [x] Wire ad hoc commands through the managed process runner in the PTY drawer.
 
 ---
 
 ## 8. Frontend Integration & Security Hardening
 
-- [ ] Replace mock state in `src/workbenchData.ts` / `src/App.tsx` with Tauri `invoke` calls (`@tauri-apps/api/core`) and scoped event/channel listeners (cleaning up listeners on component unmount).
-- [ ] Consider `tauri-plugin-pty`
-- [ ] Integrate real `xterm.js` or `wterm` inside `PtyDrawer` for ANSI rendering and resize synchronization.
-- [ ] Support multiple simultaneous PTY runs in the UI: provide a selectable session/tab per `run_id`, keep output and status isolated when switching contexts, and expose per-run stop/clear/close controls without losing other active sessions.
-- [ ] Enforce backend validation and confirmation checks before running `destructive` / state-modifying operations.
-- [ ] Keep `src-tauri/capabilities/default.json` minimal—do not grant broad `shell` or `fs` permissions directly to the frontend webview.
+- [x] Replace core mock state with Tauri commands and scoped per-run channels.
+- [x] Use `portable-pty` plus `xterm.js`; do not add `tauri-plugin-pty` or `wterm`.
+- [x] Integrate real `xterm.js` inside `PtyDrawer` for ANSI rendering and resize synchronization.
+- [x] Support multiple simultaneous runs: selectable sessions, isolated output/status, and per-run stop/clear/close controls.
+- [x] Enforce backend validation and confirmation checks before running `destructive` / state-modifying operations.
+- [x] Keep `src-tauri/capabilities/default.json` minimal—do not grant broad `shell` or `fs` permissions directly to the frontend webview.
 
 ---
 

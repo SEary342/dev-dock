@@ -198,9 +198,7 @@ export default function OperationArgumentForm({
         .then((choices) =>
           setProviderChoices((previous) => ({ ...previous, [providerName]: choices })),
         )
-        .catch((error) =>
-          setProviderError(error instanceof Error ? error.message : String(error)),
-        )
+        .catch((error) => setProviderError(error instanceof Error ? error.message : String(error)))
     }
   }, [contextId, operation.id, operation.args])
 

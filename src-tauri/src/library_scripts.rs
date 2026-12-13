@@ -151,7 +151,7 @@ fn script_library_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<S
     Ok(config.global_settings.script_library_path)
 }
 
-fn resolve_library_root<R: tauri::Runtime>(
+pub(crate) fn resolve_library_root<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     configured_path: &str,
 ) -> Result<PathBuf, String> {

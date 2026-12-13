@@ -1,0 +1,882 @@
+use std::{
+    collections::HashMap,
+    io::Read,
+    path::{Component, Path, PathBuf},
+    process::{Command, Stdio},
+    sync::mpsc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use portable_pty::{
+    ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{State, ipc::Channel};
+
+use crate::{
+    config::{config_path, load_config_from_path},
+    library_scripts::resolve_library_root,
+};
+
+const DEFAULT_ROWS: u16 = 24;
+const DEFAULT_COLS: u16 = 80;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartRunRequest {
+    pub run_id: String,
+    pub context_id: String,
+    pub operation: Value,
+    #[serde(default)]
+    pub values: HashMap<String, Value>,
+    #[serde(default)]
+    pub pty: bool,
+}
+
+enum RunningChild {
+    Pty(Box<dyn portable_pty::Child + Send + Sync>),
+    Captured(std::process::Child),
+}
+
+impl RunningChild {
+    fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        match self {
+            Self::Pty(child) => child.wait().map(Into::into),
+            Self::Captured(child) => child.wait().map(Into::into),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum ProcessEvent {
+    Started,
+    Output { data: String },
+    Completed { exit_code: u32 },
+    Stopped,
+    Error { message: String },
+}
+
+struct ActiveRun {
+    master: Option<Box<dyn MasterPty>>,
+    killer: Option<Box<dyn ChildKiller + Send + Sync>>,
+    process_group_leader: Option<u32>,
+    stopped: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase", tag = "status")]
+enum RunStatus {
+    Running,
+    Success { exit_code: u32 },
+    Failed { message: String },
+    Stopped,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentRun {
+    run_id: String,
+    context_id: String,
+    operation_id: String,
+    pid: Option<u32>,
+    status: RunStatus,
+}
+
+#[derive(Default)]
+pub struct ProcessManager {
+    runs: Arc<Mutex<HashMap<String, ActiveRun>>>,
+    recent: Arc<Mutex<HashMap<String, RecentRun>>>,
+}
+
+struct CommandPlan {
+    executable: PathBuf,
+    args: Vec<String>,
+    cwd: PathBuf,
+    env: HashMap<String, String>,
+    stdin: Option<String>,
+}
+
+#[tauri::command]
+pub fn start_run<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    manager: State<'_, ProcessManager>,
+    request: StartRunRequest,
+    on_event: Channel<ProcessEvent>,
+) -> Result<(), String> {
+    manager.start(&app, request, on_event)
+}
+
+#[tauri::command]
+pub fn resize_pty(
+    manager: State<'_, ProcessManager>,
+    run_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let runs = manager
+        .runs
+        .lock()
+        .map_err(|_| "Process manager mutex poisoned")?;
+    let run = runs
+        .get(&run_id)
+        .ok_or_else(|| format!("Unknown running process: {run_id}"))?;
+    run.master
+        .as_ref()
+        .ok_or_else(|| format!("Run {run_id} does not use a PTY"))?
+        .resize(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|error| format!("Could not resize PTY for {run_id}: {error}"))
+}
+
+#[tauri::command]
+pub fn stop_run(manager: State<'_, ProcessManager>, run_id: String) -> Result<(), String> {
+    manager.stop(&run_id)
+}
+
+#[tauri::command]
+pub fn list_recent_runs(manager: State<'_, ProcessManager>) -> Result<Vec<RecentRun>, String> {
+    let mut runs = manager
+        .recent
+        .lock()
+        .map_err(|_| "Process manager recent-run mutex poisoned")?
+        .values()
+        .cloned()
+        .collect::<Vec<_>>();
+    runs.sort_by(|left, right| left.run_id.cmp(&right.run_id));
+    Ok(runs)
+}
+
+impl ProcessManager {
+    fn start<R: tauri::Runtime>(
+        &self,
+        app: &tauri::AppHandle<R>,
+        request: StartRunRequest,
+        on_event: Channel<ProcessEvent>,
+    ) -> Result<(), String> {
+        if request.run_id.trim().is_empty() {
+            return Err("Run ID cannot be empty".to_string());
+        }
+        if self
+            .runs
+            .lock()
+            .map_err(|_| "Process manager mutex poisoned")?
+            .contains_key(&request.run_id)
+        {
+            return Err(format!(
+                "A process is already running for {}",
+                request.run_id
+            ));
+        }
+
+        let plan = build_command_plan(app, &request)?;
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (master, killer, process_group_leader, child, mut reader): (
+            Option<Box<dyn MasterPty>>,
+            Option<Box<dyn ChildKiller + Send + Sync>>,
+            Option<u32>,
+            RunningChild,
+            Box<dyn Read + Send>,
+        ) = if request.pty {
+            let pty_system = native_pty_system();
+            let pair = pty_system
+                .openpty(PtySize {
+                    rows: DEFAULT_ROWS,
+                    cols: DEFAULT_COLS,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
+                .map_err(|error| format!("Could not create PTY: {error}"))?;
+            let mut command = CommandBuilder::new(&plan.executable);
+            command.args(&plan.args);
+            command.cwd(&plan.cwd);
+            for (key, value) in &plan.env {
+                command.env(key, value);
+            }
+            let child = pair
+                .slave
+                .spawn_command(command)
+                .map_err(|error| format!("Could not start command: {error}"))?;
+            let killer = child.clone_killer();
+            let process_group_leader = pair.master.process_group_leader().map(|pid| pid as u32);
+            let reader = pair
+                .master
+                .try_clone_reader()
+                .map_err(|error| format!("Could not read PTY output: {error}"))?;
+
+            if let Some(stdin) = plan.stdin {
+                let mut writer = pair
+                    .master
+                    .take_writer()
+                    .map_err(|error| format!("Could not write PTY input: {error}"))?;
+                thread::spawn(move || {
+                    let _ = std::io::Write::write_all(&mut writer, stdin.as_bytes());
+                });
+            }
+
+            (
+                Some(pair.master),
+                Some(killer),
+                process_group_leader,
+                RunningChild::Pty(child),
+                reader,
+            )
+        } else {
+            let mut command = Command::new(&plan.executable);
+            command
+                .args(&plan.args)
+                .current_dir(&plan.cwd)
+                .envs(&plan.env)
+                .stdin(if plan.stdin.is_some() {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                })
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                command.process_group(0);
+            }
+            let mut child = command
+                .spawn()
+                .map_err(|error| format!("Could not start command: {error}"))?;
+            let process_group_leader = child.id();
+            if let Some(stdin) = plan.stdin {
+                let mut writer = child
+                    .stdin
+                    .take()
+                    .ok_or_else(|| "Could not open process stdin".to_string())?;
+                thread::spawn(move || {
+                    let _ = std::io::Write::write_all(&mut writer, stdin.as_bytes());
+                });
+            }
+            let stdout = child
+                .stdout
+                .take()
+                .ok_or_else(|| "Could not capture process stdout".to_string())?;
+            let stderr = child
+                .stderr
+                .take()
+                .ok_or_else(|| "Could not capture process stderr".to_string())?;
+            let reader: Box<dyn Read + Send> = Box::new(CapturedOutput::new(stdout, stderr));
+            (
+                None,
+                None,
+                Some(process_group_leader),
+                RunningChild::Captured(child),
+                reader,
+            )
+        };
+
+        let operation_id = request
+            .operation
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        self.recent
+            .lock()
+            .map_err(|_| "Process manager recent-run mutex poisoned")?
+            .insert(
+                request.run_id.clone(),
+                RecentRun {
+                    run_id: request.run_id.clone(),
+                    context_id: request.context_id.clone(),
+                    operation_id,
+                    pid: process_group_leader,
+                    status: RunStatus::Running,
+                },
+            );
+
+        self.runs
+            .lock()
+            .map_err(|_| "Process manager mutex poisoned")?
+            .insert(
+                request.run_id.clone(),
+                ActiveRun {
+                    master,
+                    killer,
+                    process_group_leader,
+                    stopped: Arc::clone(&stopped),
+                },
+            );
+
+        send_event(&on_event, ProcessEvent::Started);
+
+        let runs = Arc::clone(&self.runs);
+        let recent = Arc::clone(&self.recent);
+        let run_id = request.run_id;
+        thread::spawn(move || {
+            let mut child = child;
+            let mut buffer = [0_u8; 4096];
+            while let Ok(count) = reader.read(&mut buffer) {
+                if count == 0 {
+                    break;
+                }
+                send_event(
+                    &on_event,
+                    ProcessEvent::Output {
+                        data: String::from_utf8_lossy(&buffer[..count]).into_owned(),
+                    },
+                );
+            }
+
+            let status = child.wait();
+            let stopped_now = stopped.load(Ordering::SeqCst);
+            if stopped_now {
+                send_event(&on_event, ProcessEvent::Stopped);
+                update_recent_status(&recent, &run_id, RunStatus::Stopped);
+            } else {
+                match status {
+                    Ok(status) => {
+                        let exit_code = status.exit_code();
+                        update_recent_status(
+                            &recent,
+                            &run_id,
+                            if exit_code == 0 {
+                                RunStatus::Success { exit_code }
+                            } else {
+                                RunStatus::Failed {
+                                    message: format!("Exit code {exit_code}"),
+                                }
+                            },
+                        );
+                        send_event(&on_event, ProcessEvent::Completed { exit_code });
+                    }
+                    Err(error) => {
+                        let message = format!("Could not wait for process: {error}");
+                        update_recent_status(
+                            &recent,
+                            &run_id,
+                            RunStatus::Failed {
+                                message: message.clone(),
+                            },
+                        );
+                        send_event(&on_event, ProcessEvent::Error { message });
+                    }
+                }
+            }
+
+            fn update_recent_status(
+                recent: &Arc<Mutex<HashMap<String, RecentRun>>>,
+                run_id: &str,
+                status: RunStatus,
+            ) {
+                if let Ok(mut recent) = recent.lock() {
+                    if let Some(run) = recent.get_mut(run_id) {
+                        run.status = status;
+                    }
+                }
+            }
+
+            if let Ok(mut runs) = runs.lock() {
+                runs.remove(&run_id);
+            }
+        });
+
+        Ok(())
+    }
+
+    fn stop(&self, run_id: &str) -> Result<(), String> {
+        let mut runs = self
+            .runs
+            .lock()
+            .map_err(|_| "Process manager mutex poisoned")?;
+        let run = runs
+            .get_mut(run_id)
+            .ok_or_else(|| format!("Unknown running process: {run_id}"))?;
+        run.stopped.store(true, Ordering::SeqCst);
+
+        #[cfg(unix)]
+        {
+            if let Some(pid) = run.process_group_leader {
+                let process_group = -(pid as libc::pid_t);
+                let result = unsafe { libc::kill(process_group, libc::SIGTERM) };
+                if result != 0 {
+                    let error = std::io::Error::last_os_error();
+                    return Err(format!("Could not terminate process group {pid}: {error}"));
+                }
+                let killer = run
+                    .killer
+                    .as_ref()
+                    .and_then(|killer| Some(killer.clone_killer()));
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(750));
+                    let _ = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+                    if let Some(mut killer) = killer {
+                        let _ = killer.kill();
+                    }
+                });
+                return Ok(());
+            }
+        }
+
+        run.killer
+            .as_mut()
+            .ok_or_else(|| format!("Process {run_id} cannot be stopped"))?
+            .kill()
+            .map_err(|error| format!("Could not stop process {run_id}: {error}"))
+    }
+
+    pub fn stop_all(&self) {
+        let run_ids = self
+            .runs
+            .lock()
+            .map(|runs| runs.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        for run_id in run_ids {
+            let _ = self.stop(&run_id);
+        }
+    }
+}
+
+struct CapturedOutput {
+    receiver: mpsc::Receiver<Vec<u8>>,
+    pending: Vec<u8>,
+}
+
+impl CapturedOutput {
+    fn new(stdout: std::process::ChildStdout, stderr: std::process::ChildStderr) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        for mut stream in [Box::new(stdout) as Box<dyn Read + Send>, Box::new(stderr)] {
+            let sender = sender.clone();
+            thread::spawn(move || {
+                let mut buffer = [0_u8; 4096];
+                while let Ok(count) = stream.read(&mut buffer) {
+                    if count == 0 {
+                        break;
+                    }
+                    if sender.send(buffer[..count].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(sender);
+        Self {
+            receiver,
+            pending: Vec::new(),
+        }
+    }
+}
+
+impl Read for CapturedOutput {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.pending.is_empty() {
+            self.pending = match self.receiver.recv() {
+                Ok(chunk) => chunk,
+                Err(_) => return Ok(0),
+            };
+        }
+        let count = buffer.len().min(self.pending.len());
+        buffer[..count].copy_from_slice(&self.pending[..count]);
+        self.pending.drain(..count);
+        Ok(count)
+    }
+}
+
+fn send_event(channel: &Channel<ProcessEvent>, event: ProcessEvent) {
+    if let Err(error) = channel.send(event) {
+        eprintln!("Could not send process event: {error}");
+    }
+}
+
+fn build_command_plan<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    request: &StartRunRequest,
+) -> Result<CommandPlan, String> {
+    let config = load_config_from_path(&config_path(app)?)?;
+    if !config.trusted_context_ids.contains(&request.context_id) {
+        return Err(format!("Repository is not trusted: {}", request.context_id));
+    }
+
+    let cwd = PathBuf::from(&request.context_id);
+    if !cwd.is_dir() {
+        return Err(format!(
+            "Repository working directory does not exist: {}",
+            cwd.display()
+        ));
+    }
+
+    let source = request
+        .operation
+        .get("source")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Operation is missing a source".to_string())?;
+    let mut plan = match source {
+        "script-library" => build_library_plan(app, &config, &request.operation, &cwd)?,
+        "discovered" => build_discovered_plan(&config, &request.operation)?,
+        "local-project" => build_local_project_plan(&config, &request.operation, &cwd)?,
+        "ad-hoc" => build_ad_hoc_plan(&config, &request.operation)?,
+        _ => return Err(format!("Unsupported operation source: {source}")),
+    };
+
+    plan.cwd = cwd;
+    plan.args
+        .extend(operation_arguments(&request.operation, &request.values));
+    plan.env.extend(
+        config
+            .context_env_overrides
+            .iter()
+            .find(|entry| entry.context_id == request.context_id)
+            .map(|entry| entry.variables.clone())
+            .unwrap_or_default(),
+    );
+    if let Some(path) = resolve_login_shell_path() {
+        plan.env.insert("PATH".to_string(), path);
+    }
+
+    Ok(plan)
+}
+
+fn build_library_plan<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    config: &crate::config::WorkbenchConfig,
+    operation: &Value,
+    cwd: &Path,
+) -> Result<CommandPlan, String> {
+    let script_id = operation
+        .get("scriptId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Script Library operation is missing a script ID".to_string())?;
+    let script = config
+        .library_scripts
+        .iter()
+        .find(|script| script.get("id").and_then(Value::as_str) == Some(script_id))
+        .ok_or_else(|| format!("Unknown library script: {script_id}"))?;
+    let relative_path = script
+        .get("relativePath")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Library script is missing a relative path".to_string())?;
+    let runtime = script
+        .get("runtime")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Library script is missing a runtime".to_string())?;
+    let root = resolve_library_root(app, &config.global_settings.script_library_path)?;
+    let script_path = validate_relative_path(root.join(relative_path), &root)?;
+    if !script_path.is_file() {
+        return Err(format!(
+            "Library script does not exist: {}",
+            script_path.display()
+        ));
+    }
+
+    Ok(command_for_runtime(
+        runtime,
+        &config.global_settings.uv_binary,
+        script_path,
+        cwd,
+    ))
+}
+
+fn build_discovered_plan(
+    config: &crate::config::WorkbenchConfig,
+    operation: &Value,
+) -> Result<CommandPlan, String> {
+    let origin = operation
+        .get("discoveredFrom")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Discovered operation is missing its origin".to_string())?;
+    let task = operation
+        .get("discoveredTaskName")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Discovered operation is missing a task name".to_string())?;
+
+    let (executable, args) = match origin {
+        "package-json" => ("npm", vec!["run".to_string(), task.to_string()]),
+        "pyproject-poe" => (
+            config.global_settings.uv_binary.as_str(),
+            vec!["run".to_string(), "poe".to_string(), task.to_string()],
+        ),
+        "pyproject-taskipy" => (
+            config.global_settings.uv_binary.as_str(),
+            vec!["run".to_string(), "task".to_string(), task.to_string()],
+        ),
+        "pyproject-nox" => (
+            config.global_settings.uv_binary.as_str(),
+            vec![
+                "run".to_string(),
+                "nox".to_string(),
+                "-s".to_string(),
+                task.to_string(),
+            ],
+        ),
+        "makefile" => ("make", vec![task.to_string()]),
+        "justfile" => ("just", vec![task.to_string()]),
+        _ => return Err(format!("Unsupported discovery origin: {origin}")),
+    };
+
+    Ok(CommandPlan {
+        executable: PathBuf::from(executable),
+        args,
+        cwd: PathBuf::new(),
+        env: HashMap::new(),
+        stdin: None,
+    })
+}
+
+fn build_local_project_plan(
+    config: &crate::config::WorkbenchConfig,
+    operation: &Value,
+    cwd: &Path,
+) -> Result<CommandPlan, String> {
+    let relative_path = operation
+        .get("projectScriptPath")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Local project operation is missing a script path".to_string())?;
+    let script_path = validate_relative_path(cwd.join(relative_path), cwd)?;
+    if !script_path.is_file() {
+        return Err(format!(
+            "Local project script does not exist: {}",
+            script_path.display()
+        ));
+    }
+    let runtime = operation
+        .get("projectRuntime")
+        .and_then(Value::as_str)
+        .unwrap_or("bash");
+
+    Ok(command_for_runtime(
+        runtime,
+        &config.global_settings.uv_binary,
+        script_path,
+        cwd,
+    ))
+}
+
+fn build_ad_hoc_plan(
+    config: &crate::config::WorkbenchConfig,
+    operation: &Value,
+) -> Result<CommandPlan, String> {
+    let kind = operation
+        .get("adHocKind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Ad hoc operation is missing a kind".to_string())?;
+    let command = operation
+        .get("adHocCommand")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|command| !command.is_empty())
+        .ok_or_else(|| "Ad hoc operation is missing a command".to_string())?;
+
+    let (executable, args, stdin) = match kind {
+        "command" => {
+            let words = shell_words::split(command)
+                .map_err(|error| format!("Could not parse ad hoc command: {error}"))?;
+            let mut words = words.into_iter();
+            let executable = words
+                .next()
+                .ok_or_else(|| "Ad hoc command cannot be empty".to_string())?;
+            (PathBuf::from(executable), words.collect(), None)
+        }
+        "python" => (
+            PathBuf::from(&config.global_settings.uv_binary),
+            vec!["run".to_string(), "-".to_string()],
+            Some(command.to_string()),
+        ),
+        "shell" => (
+            PathBuf::from("bash"),
+            vec!["-s".to_string()],
+            Some(command.to_string()),
+        ),
+        _ => return Err(format!("Unsupported ad hoc kind: {kind}")),
+    };
+
+    Ok(CommandPlan {
+        executable,
+        args,
+        cwd: PathBuf::new(),
+        env: HashMap::new(),
+        stdin,
+    })
+}
+
+fn command_for_runtime(
+    runtime: &str,
+    uv_binary: &str,
+    script_path: PathBuf,
+    cwd: &Path,
+) -> CommandPlan {
+    let (executable, args) = match runtime {
+        "uv" => (
+            PathBuf::from(uv_binary),
+            vec![
+                "run".to_string(),
+                script_path.to_string_lossy().into_owned(),
+            ],
+        ),
+        "bash" => (
+            PathBuf::from("bash"),
+            vec![script_path.to_string_lossy().into_owned()],
+        ),
+        "node" => (
+            PathBuf::from("node"),
+            vec![script_path.to_string_lossy().into_owned()],
+        ),
+        "executable" => (script_path, Vec::new()),
+        _ => (
+            PathBuf::from("bash"),
+            vec![script_path.to_string_lossy().into_owned()],
+        ),
+    };
+
+    CommandPlan {
+        executable,
+        args,
+        cwd: cwd.to_path_buf(),
+        env: HashMap::new(),
+        stdin: None,
+    }
+}
+
+fn operation_arguments(operation: &Value, values: &HashMap<String, Value>) -> Vec<String> {
+    let Some(arguments) = operation.get("args").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+
+    let mut result = Vec::new();
+    for argument in arguments {
+        let Some(key) = argument.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        let value = values
+            .get(key)
+            .cloned()
+            .or_else(|| argument.get("defaultValue").cloned());
+        let Some(value) = value else {
+            continue;
+        };
+        let argument_type = argument
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("text");
+        let flag = argument.get("flag").and_then(Value::as_str).unwrap_or("");
+
+        if argument_type == "boolean" {
+            if value.as_bool() == Some(true) && !flag.is_empty() {
+                result.push(flag.to_string());
+            }
+        } else if let Some(value) = value.as_str().filter(|value| !value.is_empty()) {
+            if !flag.is_empty() {
+                result.push(flag.to_string());
+            }
+            result.push(value.to_string());
+        } else if let Some(value) = value.as_i64() {
+            if !flag.is_empty() {
+                result.push(flag.to_string());
+            }
+            result.push(value.to_string());
+        } else if let Some(value) = value.as_f64() {
+            if !flag.is_empty() {
+                result.push(flag.to_string());
+            }
+            result.push(value.to_string());
+        }
+    }
+    result
+}
+
+fn validate_relative_path(path: PathBuf, root: &Path) -> Result<PathBuf, String> {
+    let relative = path.strip_prefix(root).map_err(|_| {
+        format!(
+            "Path must remain inside {}: {}",
+            root.display(),
+            path.display()
+        )
+    })?;
+    if relative
+        .components()
+        .any(|component| matches!(component, Component::ParentDir | Component::RootDir))
+    {
+        return Err(format!(
+            "Path must remain inside {}: {}",
+            root.display(),
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+fn resolve_login_shell_path() -> Option<String> {
+    #[cfg(unix)]
+    {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-lc", "printf %s \"$PATH\""])
+            .output()
+            .ok()?;
+        if output.status.success() {
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !path.is_empty() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operation_arguments_add_flags_and_defaults() {
+        let operation = serde_json::json!({
+            "args": [
+                {"key":"fix","flag":"--fix","type":"boolean","defaultValue":true},
+                {"key":"scope","flag":"--scope","type":"select","defaultValue":"all"}
+            ]
+        });
+
+        assert_eq!(
+            operation_arguments(&operation, &HashMap::new()),
+            vec!["--fix", "--scope", "all"]
+        );
+    }
+
+    #[test]
+    fn captured_output_merges_stdout_and_stderr() {
+        let mut child = Command::new("sh")
+            .args(["-c", "printf stdout; printf stderr >&2"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let mut output = CapturedOutput::new(stdout, stderr);
+        let mut contents = String::new();
+
+        output.read_to_string(&mut contents).unwrap();
+        child.wait().unwrap();
+
+        assert!(contents.contains("stdout"));
+        assert!(contents.contains("stderr"));
+    }
+
+    #[test]
+    fn ad_hoc_command_is_split_without_a_shell() {
+        let config = crate::config::WorkbenchConfig::default();
+        let operation = serde_json::json!({
+            "adHocKind": "command",
+            "adHocCommand": "printf '%s' \"hello world\""
+        });
+
+        let plan = build_ad_hoc_plan(&config, &operation).unwrap();
+
+        assert_eq!(plan.executable, PathBuf::from("printf"));
+        assert_eq!(plan.args, vec!["%s", "hello world"]);
+        assert!(plan.stdin.is_none());
+    }
+}

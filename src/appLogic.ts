@@ -31,13 +31,7 @@ export function createOperationRun(
     startedAt,
     status: "running",
     duration: "0.0s",
-    lines: [
-      `$ ${command}`,
-      `[devdock] cwd: ${context.path} (${context.branch})`,
-      operation.mode === "long-running"
-        ? `Started ${operation.name} in managed PTY...`
-        : `Running ${operation.name}...`,
-    ],
+    clearCount: 0,
   }
 }
 
@@ -58,59 +52,12 @@ export function createAdHocRun(
     startedAt,
     status: "running",
     duration: "0.0s",
-    lines: [`$ ${command}`, `[devdock] ad hoc cwd: ${context.path} (${context.branch})`],
+    clearCount: 0,
   }
 }
 
-export function completeOperationRun(
-  runs: TerminalRun[],
-  runId: string,
-  operationName: string,
-  contextLabel: string,
-): TerminalRun[] {
-  return runs.map((run) =>
-    run.id === runId && run.status === "running"
-      ? {
-          ...run,
-          status: "success",
-          duration: "1.1s",
-          lines: [
-            ...run.lines,
-            `✓ ${operationName} completed for ${contextLabel}`,
-            "Done in 1.12s — exit code 0",
-          ],
-        }
-      : run,
-  )
-}
-
-export function completeAdHocRun(runs: TerminalRun[], runId: string): TerminalRun[] {
-  return runs.map((run) =>
-    run.id === runId && run.status === "running"
-      ? {
-          ...run,
-          status: "success",
-          duration: "0.4s",
-          lines: [...run.lines, "Done in 0.42s — exit code 0"],
-        }
-      : run,
-  )
-}
-
-export function stopRun(runs: TerminalRun[], runId: string): TerminalRun[] {
-  return runs.map((run) =>
-    run.id === runId && run.status === "running"
-      ? {
-          ...run,
-          status: "stopped",
-          lines: [...run.lines, "! Process terminated by user (SIGTERM)"],
-        }
-      : run,
-  )
-}
-
 export function clearRun(runs: TerminalRun[], runId: string): TerminalRun[] {
-  return runs.map((run) => (run.id === runId ? { ...run, lines: [] } : run))
+  return runs.map((run) => (run.id === runId ? { ...run, clearCount: run.clearCount + 1 } : run))
 }
 
 export function removeRun(runs: TerminalRun[], runId: string): TerminalRun[] {

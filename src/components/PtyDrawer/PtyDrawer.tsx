@@ -10,6 +10,7 @@ import StopIcon from "@mui/icons-material/Stop"
 import TerminalOutlinedIcon from "@mui/icons-material/TerminalOutlined"
 import type { RunStatus } from "../../types"
 import type { PtyDrawerProps } from "./types"
+import TerminalSurface from "./TerminalSurface"
 
 const statusColorMap: Record<RunStatus, "info" | "success" | "error" | "default"> = {
   running: "info",
@@ -232,8 +233,8 @@ export default function PtyDrawer({
             </Tabs>
           </Box>
 
-          {/* Terminal surface (xterm.js placeholder) */}
-          {activeRun ? (
+          {/* Terminal surface */}
+          {runs.length > 0 ? (
             <Box
               sx={{
                 flex: 1,
@@ -279,45 +280,9 @@ export default function PtyDrawer({
                   </Typography>
                 </Box>
               </Box>
-              <Box
-                sx={{
-                  flex: 1,
-                  minHeight: 0,
-                  overflow: "auto",
-                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                  fontSize: "0.78rem",
-                  lineHeight: 1.55,
-                  color: "#cbd5e1",
-                  whiteSpace: "pre-wrap",
-                }}
-              >
-                {activeRun.lines.length > 0 ? (
-                  activeRun.lines.map((line, index) => (
-                    <Box
-                      key={`${activeRun.id}-${index}`}
-                      sx={{
-                        color: line.startsWith("$")
-                          ? "info.light"
-                          : line.startsWith("✓") || line.startsWith("Done")
-                            ? "success.light"
-                            : line.startsWith("!") || line.toLowerCase().includes("error")
-                              ? "error.light"
-                              : "#cbd5e1",
-                      }}
-                    >
-                      {line}
-                    </Box>
-                  ))
-                ) : (
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ fontFamily: "monospace" }}
-                  >
-                    Output cleared.
-                  </Typography>
-                )}
-              </Box>
+              {runs.map((run) => (
+                <TerminalSurface key={run.id} run={run} visible={run.id === activeRun?.id} />
+              ))}
             </Box>
           ) : (
             <Box

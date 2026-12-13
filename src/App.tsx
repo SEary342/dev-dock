@@ -18,21 +18,25 @@ import {
   renameGroup,
   saveGlobalSettings,
   setContextTrusted,
+  startRun,
+  stopRun as stopRunApi,
   validateOperation,
 } from "./api"
 import {
   clearRun,
-  completeAdHocRun,
-  completeOperationRun,
   createAdHocRun,
   createOperationRun,
   filterContexts,
   moveContextToGroup as moveContextToGroupInList,
   removeOperation as removeOperationInList,
   removeRun,
-  stopRun,
   toggleOperationHidden,
 } from "./appLogic"
+import {
+  clearTerminalOutput,
+  discardTerminalOutput,
+  emitTerminalOutput,
+} from "./terminalOutput"
 import {
   AppOverlays,
   AppSidebar,
@@ -51,6 +55,7 @@ import type {
   LibraryScript,
   Operation,
   OperationArgValue,
+  ProcessEvent,
   TerminalRun,
   WorkingContext,
 } from "./types"
@@ -386,7 +391,7 @@ function App() {
 
   const handleRunOperation = (
     operation: Operation,
-    _values: Record<string, OperationArgValue>,
+    values: Record<string, OperationArgValue>,
     command: string,
   ) => {
     if (!activeContext.trusted) {
@@ -407,13 +412,21 @@ function App() {
     setActiveRunId(newId)
     if (globalSettings.autoExpandPtyOnRun) setPtyOpen(true)
 
-    if (operation.mode === "one-shot") {
-      window.setTimeout(() => {
-        setRuns((previous) =>
-          completeOperationRun(previous, newId, operation.name, activeContext.label),
-        )
-      }, 900)
-    }
+    void startRun(
+      newId,
+      activeContext.id,
+      operation,
+      values,
+      operation.mode === "long-running",
+      (event) =>
+      handleProcessEvent(newId, event),
+    ).catch((error) => {
+      reportBackendError("start operation", error)
+      setRuns((previous) =>
+        previous.map((run) => (run.id === newId ? { ...run, status: "failed" } : run)),
+      )
+      emitTerminalOutput(newId, `\r\n! ${String(error)}`)
+    })
   }
 
   const handleRunAdHoc = (rawCommand: string) => {
@@ -423,25 +436,84 @@ function App() {
     }
 
     const newId = `run-${Date.now()}`
+    const operation: Operation = {
+      id: `adhoc-${newId}`,
+      name: rawCommand.split(/\s+/)[0] || "Ad hoc",
+      category: "Dev",
+      description: "Ad hoc command",
+      source: "ad-hoc",
+      adHocKind: "command",
+      adHocCommand: rawCommand,
+      ownerRepo: activeContext.repoName,
+      mode: "one-shot",
+      args: [],
+      presets: [],
+    }
     const newRun = createAdHocRun(rawCommand, activeContext, newId, new Date().toISOString())
     setRuns((previous) => [newRun, ...previous])
     setActiveRunId(newId)
     setPtyOpen(true)
 
-    window.setTimeout(() => {
-      setRuns((previous) => completeAdHocRun(previous, newId))
-    }, 600)
+    void startRun(newId, activeContext.id, operation, {}, true, (event) =>
+      handleProcessEvent(newId, event),
+    ).catch((error) => {
+      reportBackendError("start ad hoc command", error)
+      setRuns((previous) =>
+        previous.map((run) => (run.id === newId ? { ...run, status: "failed" } : run)),
+      )
+      emitTerminalOutput(newId, `\r\n! ${String(error)}`)
+    })
+  }
+
+  const handleProcessEvent = (runId: string, event: ProcessEvent) => {
+    if (event.kind === "output") {
+      emitTerminalOutput(runId, event.data)
+      return
+    }
+    if (event.kind === "completed") {
+      emitTerminalOutput(runId, `\r\nProcess exited with code ${event.exitCode}`)
+    } else if (event.kind === "stopped") {
+      emitTerminalOutput(runId, "\r\nProcess stopped")
+    } else if (event.kind === "error") {
+      emitTerminalOutput(runId, `\r\n! ${event.message}`)
+    }
+
+    setRuns((previous) =>
+      previous.map((run) => {
+        if (run.id !== runId) return run
+        switch (event.kind) {
+          case "completed":
+            return {
+              ...run,
+              status: event.exitCode === 0 ? "success" : "failed",
+              duration: "complete",
+            }
+          case "stopped":
+            return { ...run, status: "stopped" }
+          case "error":
+            return { ...run, status: "failed" }
+          case "started":
+            return run
+        }
+      }),
+    )
   }
 
   const handleStopRun = (runId: string) => {
-    setRuns((previous) => stopRun(previous, runId))
+    void stopRunApi(runId).catch((error) => reportBackendError("stop process", error))
   }
 
   const handleClearRun = (runId: string) => {
+    clearTerminalOutput(runId)
     setRuns((previous) => clearRun(previous, runId))
   }
 
   const handleCloseRun = (runId: string) => {
+    const run = runs.find((item) => item.id === runId)
+    if (run?.status === "running") {
+      void stopRunApi(runId).catch((error) => reportBackendError("stop process", error))
+    }
+    discardTerminalOutput(runId)
     setRuns((previous) => {
       const next = removeRun(previous, runId)
       if (activeRunId === runId) setActiveRunId(next[0]?.id ?? "")

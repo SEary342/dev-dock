@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { Channel, invoke } from "@tauri-apps/api/core"
 import type {
   ContextGroup,
   DiscoveredRepository,
@@ -6,6 +6,8 @@ import type {
   GlobalSettings,
   LibraryScript,
   Operation,
+  OperationArgValue,
+  ProcessEvent,
   RepositoryGitMetadata,
   WorkingContext,
   WorkbenchConfig,
@@ -76,6 +78,27 @@ export const discoverLocalScripts = (repo: WorkingContext) =>
 
 export const openRepositoryInVSCode = (path: string) =>
   invoke<void>("open_repository_in_vscode", { path })
+
+export const startRun = (
+  runId: string,
+  contextId: string,
+  operation: Operation,
+  values: Record<string, OperationArgValue>,
+  pty: boolean,
+  onEvent: (event: ProcessEvent) => void,
+) => {
+  const channel = new Channel<ProcessEvent>()
+  channel.onmessage = onEvent
+  return invoke<void>("start_run", {
+    request: { runId, contextId, operation, values, pty },
+    onEvent: channel,
+  })
+}
+
+export const resizePty = (runId: string, cols: number, rows: number) =>
+  invoke<void>("resize_pty", { runId, cols, rows })
+
+export const stopRun = (runId: string) => invoke<void>("stop_run", { runId })
 
 export const mapDiscoveredRepositories = (
   discovered: DiscoveredRepository[],

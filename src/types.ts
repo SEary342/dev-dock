@@ -104,8 +104,15 @@ export type TerminalRun = {
   startedAt: string
   status: RunStatus
   duration: string
-  lines: string[]
+  clearCount: number
 }
+
+export type ProcessEvent =
+  | { kind: "started" }
+  | { kind: "output"; data: string }
+  | { kind: "completed"; exitCode: number }
+  | { kind: "stopped" }
+  | { kind: "error"; message: string }
 
 export type GlobalSettings = {
   discoveryFolders: string[]
