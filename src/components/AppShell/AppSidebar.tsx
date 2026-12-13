@@ -5,6 +5,7 @@ import {
   Collapse,
   IconButton,
   InputAdornment,
+  CircularProgress,
   List,
   ListItem,
   ListItemButton,
@@ -24,6 +25,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore"
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined"
 import MenuIcon from "@mui/icons-material/Menu"
 import MoreVertIcon from "@mui/icons-material/MoreVert"
+import RefreshIcon from "@mui/icons-material/Refresh"
 import SearchIcon from "@mui/icons-material/Search"
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined"
 import ViewInArIcon from "@mui/icons-material/ViewInAr"
@@ -46,6 +48,8 @@ export default function AppSidebar({
   runs,
   scripts,
   onToggleOpen,
+  onRefreshRepositories,
+  refreshingRepositories,
   onSearchChange,
   onCreateGroup,
   onToggleGroup,
@@ -138,7 +142,7 @@ export default function AppSidebar({
                 transform: "translateY(-50%)",
                 display: "flex",
                 alignItems: "center",
-                gap: 0.25,
+                gap: 0,
                 zIndex: 1,
               }}
             >
@@ -151,9 +155,9 @@ export default function AppSidebar({
                     event.stopPropagation()
                     void onOpenContext(context)
                   }}
-                  sx={{ p: 0, width: 36, height: 36 }}
+                  sx={{ p: 0.25, width: 24, height: 24 }}
                 >
-                  <CodeIcon sx={{ fontSize: 24 }} />
+                  <CodeIcon sx={{ fontSize: 16 }} />
                 </IconButton>
               </Tooltip>
               <IconButton
@@ -164,9 +168,9 @@ export default function AppSidebar({
                   event.stopPropagation()
                   onOpenContextMenu(event.currentTarget, context)
                 }}
-                sx={{ p: 0, width: 36, height: 36 }}
+                sx={{ p: 0.25, width: 24, height: 24 }}
               >
-                <MoreVertIcon sx={{ fontSize: 24 }} />
+                <MoreVertIcon sx={{ fontSize: 16 }} />
               </IconButton>
             </Box>
           </>
@@ -224,11 +228,29 @@ export default function AppSidebar({
                 DevDock
               </Typography>
             </Box>
-            <Tooltip title="Collapse sidebar">
-              <IconButton size="small" aria-label="Collapse sidebar" onClick={onToggleOpen}>
-                <ChevronLeftIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.25 }}>
+              <Tooltip title="Refresh repositories">
+                <span>
+                  <IconButton
+                    size="small"
+                    aria-label="Refresh repositories"
+                    onClick={onRefreshRepositories}
+                    disabled={refreshingRepositories}
+                  >
+                    {refreshingRepositories ? (
+                      <CircularProgress size={14} />
+                    ) : (
+                      <RefreshIcon fontSize="small" />
+                    )}
+                  </IconButton>
+                </span>
+              </Tooltip>
+              <Tooltip title="Collapse sidebar">
+                <IconButton size="small" aria-label="Collapse sidebar" onClick={onToggleOpen}>
+                  <ChevronLeftIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            </Box>
           </>
         ) : (
           <Tooltip title="Expand sidebar" placement="right">

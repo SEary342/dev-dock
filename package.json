@@ -14,9 +14,11 @@
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@fontsource/roboto": "^5.3.1",
+    "@icons-pack/react-simple-icons": "^13.16.0",
     "@mui/icons-material": "^9.6.0",
     "@mui/material": "^9.6.0",
     "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

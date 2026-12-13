@@ -17,6 +17,8 @@ import {
 import AddIcon from "@mui/icons-material/Add"
 import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined"
 import { discoveryOriginLabels, operationSourceLabels } from "../../config"
+import FileTypeBreakdown from "../FileTypeBreakdown"
+import RepositoryTypeChips from "../RepositoryTypeChips"
 import type { ProjectSettingsPanelProps } from "./types"
 
 export default function ProjectSettingsPanel({
@@ -107,7 +109,25 @@ export default function ProjectSettingsPanel({
             <Typography variant="body2" sx={{ fontFamily: "monospace" }}>
               {context.branch}
             </Typography>
+
+            <Typography variant="caption" color="text.secondary">
+              Repository Types
+            </Typography>
+            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
+              <RepositoryTypeChips types={context.repoTypes} />
+            </Box>
           </Box>
+        </Paper>
+
+        <Paper variant="outlined" sx={{ p: 2 }}>
+          <Typography variant="subtitle1" gutterBottom>
+            File Type Breakdown
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
+            Percentage of files found outside generated dependencies and build directories.
+          </Typography>
+
+          <FileTypeBreakdown fileTypes={context.fileTypes} />
         </Paper>
 
         <Paper variant="outlined" sx={{ p: 2 }}>

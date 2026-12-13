@@ -28,4 +28,5 @@ export type ScriptLibraryViewProps = {
 export type AppSettingsViewProps = {
   settings: GlobalSettings
   onUpdateSettings: (next: GlobalSettings) => void
+  onPickerError: (error: unknown) => void
 }

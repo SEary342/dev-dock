@@ -36,6 +36,7 @@ export default function PrimaryWorkspace({
   onAddScript,
   onOpenGlobalSettings,
   onUpdateGlobalSettings,
+  onGlobalSettingsError,
   onTogglePty,
   onSelectRun,
   onRunAdHoc,
@@ -105,7 +106,11 @@ export default function PrimaryWorkspace({
         )}
 
         {activeArea === "app-settings" && (
-          <AppSettingsView settings={globalSettings} onUpdateSettings={onUpdateGlobalSettings} />
+          <AppSettingsView
+            settings={globalSettings}
+            onUpdateSettings={onUpdateGlobalSettings}
+            onPickerError={onGlobalSettingsError}
+          />
         )}
       </Box>
 

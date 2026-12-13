@@ -24,6 +24,8 @@ export type AppSidebarProps = {
   runs: TerminalRun[]
   scripts: LibraryScript[]
   onToggleOpen: () => void
+  onRefreshRepositories: () => void
+  refreshingRepositories: boolean
   onSearchChange: (value: string) => void
   onCreateGroup: () => void
   onToggleGroup: (groupId: string) => void
@@ -81,6 +83,7 @@ export type PrimaryWorkspaceProps = {
   onAddScript: (script: LibraryScript) => void
   onOpenGlobalSettings: () => void
   onUpdateGlobalSettings: (settings: import("../../types").GlobalSettings) => void
+  onGlobalSettingsError: (error: unknown) => void
   onTogglePty: () => void
   onSelectRun: (runId: string) => void
   onRunAdHoc: (command: string) => void

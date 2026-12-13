@@ -8,6 +8,8 @@ export type WorkingContext = {
   path: string
   commonGitDir: string
   isWorktree: boolean
+  repoTypes: string[]
+  fileTypes: Record<string, number>
   groupId: ContextGroupId
   tags: string[]
 }
@@ -110,4 +112,31 @@ export type GlobalSettings = {
   scrollbackLines: number
   confirmModifyingOps: boolean
   autoExpandPtyOnRun: boolean
+}
+
+export type DiscoveredRepository = {
+  path: string
+  name: string
+  branch: string
+  commonGitDir: string
+  isWorktree: boolean
+  repoTypes: string[]
+  fileTypes: Record<string, number>
+}
+
+export type RepositoryGitMetadata = {
+  branch: string
+  commonGitDir: string
+  isWorktree: boolean
+}
+
+export type WorkbenchConfig = {
+  version: number
+  globalSettings: GlobalSettings
+  groups: ContextGroup[]
+  contextAssignments: Record<string, string>
+  operations: Operation[]
+  operationPresets: unknown[]
+  contextEnvOverrides: unknown[]
+  libraryScripts: LibraryScript[]
 }

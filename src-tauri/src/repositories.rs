@@ -1,6 +1,8 @@
 use std::{
     collections::BTreeMap,
+    fs,
     path::{Path, PathBuf},
+    process::Command,
     sync::{Arc, Mutex},
 };
 
@@ -13,7 +15,9 @@ const PRUNED_DIRECTORY_NAMES: &[&str] = &[
     ".git",
     ".mypy_cache",
     ".next",
+    ".nox",
     ".pytest_cache",
+    ".ruff_cache",
     ".svelte-kit",
     ".tox",
     ".turbo",
@@ -34,8 +38,19 @@ const PRUNED_DIRECTORY_NAMES: &[&str] = &[
 pub struct Repo {
     pub path: String,
     pub name: String,
+    pub branch: String,
+    pub common_git_dir: String,
+    pub is_worktree: bool,
     pub repo_types: Vec<String>,
     pub file_types: BTreeMap<String, f64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryGitMetadata {
+    pub branch: String,
+    pub common_git_dir: String,
+    pub is_worktree: bool,
 }
 
 #[tauri::command]
@@ -50,6 +65,24 @@ pub fn discover_repositories<R: tauri::Runtime>(
     let root = resolve_discovery_root(&root, &home)?;
 
     discover(&root)
+}
+
+#[tauri::command]
+pub fn refresh_repository_git(path: String) -> Result<RepositoryGitMetadata, String> {
+    let path = PathBuf::from(path);
+    if !path.is_dir() {
+        return Err(format!(
+            "Repository directory does not exist: {}",
+            path.display()
+        ));
+    }
+
+    let metadata = read_git_metadata(&path)?;
+    Ok(RepositoryGitMetadata {
+        branch: metadata.branch,
+        common_git_dir: metadata.common_git_dir,
+        is_worktree: metadata.is_worktree,
+    })
 }
 
 fn resolve_discovery_root(root: &str, home: &Path) -> Result<PathBuf, String> {
@@ -83,7 +116,7 @@ pub fn discover(root: &Path) -> Result<Vec<Repo>, String> {
     let mut repositories = find_git_repos(root)
         .into_iter()
         .map(|path| build_repository(path))
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()?;
     repositories.sort_by(|left, right| left.path.cmp(&right.path));
 
     Ok(repositories)
@@ -132,15 +165,79 @@ pub fn find_git_repos(root: &Path) -> Vec<PathBuf> {
         .expect("repository discovery mutex poisoned")
 }
 
-fn build_repository(path: PathBuf) -> Repo {
+fn build_repository(path: PathBuf) -> Result<Repo, String> {
     let name = repository_name(&path);
+    let git_metadata = read_git_metadata(&path)?;
 
-    Repo {
+    Ok(Repo {
         path: path.to_string_lossy().into_owned(),
         name,
+        branch: git_metadata.branch,
+        common_git_dir: git_metadata.common_git_dir,
+        is_worktree: git_metadata.is_worktree,
         repo_types: categorize_repository(&path),
         file_types: categorize_files(&path),
+    })
+}
+
+struct GitMetadata {
+    branch: String,
+    common_git_dir: String,
+    is_worktree: bool,
+}
+
+fn read_git_metadata(repo_path: &Path) -> Result<GitMetadata, String> {
+    let git_dir = git_path(repo_path, &["rev-parse", "--git-dir"])?;
+    let common_git_dir = git_path(repo_path, &["rev-parse", "--git-common-dir"])?;
+    let branch = match git_output(repo_path, &["symbolic-ref", "--quiet", "--short", "HEAD"]) {
+        Ok(branch) => branch,
+        Err(_) => {
+            let commit = git_output(repo_path, &["rev-parse", "--short", "HEAD"])?;
+            format!("detached @ {commit}")
+        }
+    };
+
+    Ok(GitMetadata {
+        branch,
+        common_git_dir: common_git_dir.to_string_lossy().into_owned(),
+        is_worktree: git_dir != common_git_dir,
+    })
+}
+
+fn git_path(repo_path: &Path, args: &[&str]) -> Result<PathBuf, String> {
+    let output = git_output(repo_path, args)?;
+    let path = PathBuf::from(output);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        repo_path.join(path)
+    };
+    fs::canonicalize(&path).map_err(|error| {
+        format!(
+            "Could not resolve Git directory {}: {error}",
+            path.display()
+        )
+    })
+}
+
+fn git_output(repo_path: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args(args)
+        .output()
+        .map_err(|error| format!("Could not run git in {}: {error}", repo_path.display()))?;
+
+    if !output.status.success() {
+        let details = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Git command failed in {}: {}",
+            repo_path.display(),
+            details.trim()
+        ));
     }
+
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 fn repository_name(path: &Path) -> String {
@@ -157,6 +254,12 @@ fn categorize_repository(repo_path: &Path) -> Vec<String> {
         ("pyproject.toml", "Python"),
         ("requirements.txt", "Python"),
         ("setup.py", "Python"),
+        ("pom.xml", "Java"),
+        ("build.gradle", "Java"),
+        ("settings.gradle", "Java"),
+        ("build.gradle.kts", "Kotlin"),
+        ("settings.gradle.kts", "Kotlin"),
+        ("gradlew", "Java"),
     ];
 
     let mut found_categories = std::collections::BTreeSet::new();
@@ -205,7 +308,7 @@ fn categorize_files(repo_path: &Path) -> BTreeMap<String, f64> {
     let mut counts = BTreeMap::<String, usize>::new();
     let walker = WalkBuilder::new(repo_path)
         .hidden(false)
-        .git_ignore(false)
+        .git_ignore(true)
         .filter_entry(|entry| {
             !entry
                 .file_type()
@@ -250,6 +353,10 @@ fn file_type_for_path(path: &Path) -> &'static str {
         "Dockerfile" => "Docker",
         "Makefile" | "makefile" => "Make",
         "Justfile" | "justfile" => "Just",
+        "build.gradle" | "settings.gradle" => "Groovy",
+        ".gitignore" => "Git Ignore",
+        ".python-version" => "Python Configuration",
+        "LICENSE" => "Text",
         _ => match path.extension().and_then(|extension| extension.to_str()) {
             Some("rs") => "Rust",
             Some("ts" | "tsx") => "TypeScript",
@@ -260,6 +367,7 @@ fn file_type_for_path(path: &Path) -> &'static str {
             Some("css" | "scss" | "sass" | "less") => "CSS",
             Some("json") => "JSON",
             Some("toml") => "TOML",
+            Some("lock") => "Lockfile",
             Some("yaml" | "yml") => "YAML",
             Some("md" | "mdx") => "Markdown",
             Some("sh" | "bash" | "zsh") => "Shell",
@@ -267,6 +375,7 @@ fn file_type_for_path(path: &Path) -> &'static str {
             Some("xml") => "XML",
             Some("java") => "Java",
             Some("kt" | "kts") => "Kotlin",
+            Some("groovy" | "gvy" | "gy") => "Groovy",
             Some("swift") => "Swift",
             Some("c" | "h") => "C",
             Some("cpp" | "cc" | "cxx" | "hpp") => "C++",
@@ -307,10 +416,31 @@ mod tests {
         fs::write(repo.join("package.json"), "{}").unwrap();
         fs::write(repo.join("pyproject.toml"), "").unwrap();
         fs::write(repo.join("requirements.txt"), "").unwrap();
+        fs::write(repo.join("pom.xml"), "").unwrap();
+        fs::write(repo.join("build.gradle.kts"), "").unwrap();
+        fs::write(repo.join("settings.gradle"), "").unwrap();
 
         let categories = categorize_repository(&repo);
 
-        assert_eq!(categories, vec!["Rust", "Node", "Python"]);
+        assert_eq!(categories, vec!["Rust", "Node", "Python", "Java", "Kotlin"]);
+
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
+    fn respects_gitignore_when_counting_file_types() {
+        let repo = test_directory();
+        run_git(&repo, &["init", "--quiet"]);
+        fs::write(repo.join(".gitignore"), "generated/\n").unwrap();
+        fs::create_dir_all(repo.join("generated")).unwrap();
+        fs::write(repo.join("generated/output.js"), "").unwrap();
+        fs::write(repo.join("main.py"), "").unwrap();
+
+        let file_types = categorize_files(&repo);
+
+        assert_eq!(file_types.get("Python"), Some(&50.0));
+        assert_eq!(file_types.get("Git Ignore"), Some(&50.0));
+        assert_eq!(file_types.len(), 2);
 
         fs::remove_dir_all(repo).unwrap();
     }
@@ -329,11 +459,19 @@ mod tests {
         let repo = test_directory();
         fs::write(repo.join("Cargo.toml"), "").unwrap();
         fs::write(repo.join("main.rs"), "").unwrap();
+        run_git(&repo, &["init", "--quiet"]);
+        run_git(&repo, &["checkout", "--quiet", "-b", "feature/test"]);
 
-        let repository = build_repository(repo.clone());
+        let repository = build_repository(repo.clone()).unwrap();
 
         assert_eq!(repository.path, repo.to_string_lossy());
         assert_eq!(repository.name, repo.file_name().unwrap().to_string_lossy());
+        assert_eq!(repository.branch, "feature/test");
+        assert_eq!(
+            repository.common_git_dir,
+            repo.join(".git").canonicalize().unwrap().to_string_lossy()
+        );
+        assert!(!repository.is_worktree);
         assert_eq!(repository.repo_types, vec!["Rust"]);
         assert_eq!(repository.file_types.get("Rust"), Some(&50.0));
         assert_eq!(repository.file_types.get("TOML"), Some(&50.0));
@@ -377,6 +515,23 @@ mod tests {
     }
 
     #[test]
+    fn refreshes_repository_git_metadata() {
+        let repo = test_directory();
+        run_git(&repo, &["init", "--quiet"]);
+        run_git(&repo, &["checkout", "--quiet", "-b", "before"]);
+
+        let before = refresh_repository_git(repo.to_string_lossy().into_owned()).unwrap();
+        run_git(&repo, &["checkout", "--quiet", "-b", "after"]);
+        let after = refresh_repository_git(repo.to_string_lossy().into_owned()).unwrap();
+
+        assert_eq!(before.branch, "before");
+        assert_eq!(after.branch, "after");
+        assert!(!after.is_worktree);
+
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
     fn resolves_discovery_roots() {
         let home = Path::new("/Users/example");
 
@@ -414,6 +569,47 @@ mod tests {
     }
 
     #[test]
+    fn discovers_linked_worktree_metadata() {
+        let root = test_directory();
+        let repo = root.join("main");
+        let worktree = root.join("feature");
+        fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init", "--quiet"]);
+        run_git(&repo, &["checkout", "--quiet", "-b", "main"]);
+        run_git(&repo, &["config", "user.email", "test@example.com"]);
+        run_git(&repo, &["config", "user.name", "Test User"]);
+        fs::write(repo.join("README.md"), "test").unwrap();
+        run_git(&repo, &["add", "README.md"]);
+        run_git(&repo, &["commit", "--quiet", "-m", "Initial commit"]);
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "feature/test",
+                worktree.to_str().unwrap(),
+            ],
+        );
+
+        let repositories = discover(&root).unwrap();
+        let worktree_repository = repositories
+            .iter()
+            .find(|repository| repository.path == worktree.to_string_lossy())
+            .unwrap();
+
+        assert_eq!(worktree_repository.branch, "feature/test");
+        assert!(worktree_repository.is_worktree);
+        assert_eq!(
+            worktree_repository.common_git_dir,
+            repo.join(".git").canonicalize().unwrap().to_string_lossy()
+        );
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn calculates_file_type_percentages() {
         let repo = test_directory();
         fs::write(repo.join("main.rs"), "").unwrap();
@@ -439,6 +635,9 @@ mod tests {
             ("makefile", "Make"),
             ("Justfile", "Just"),
             ("justfile", "Just"),
+            (".gitignore", "Git Ignore"),
+            (".python-version", "Python Configuration"),
+            ("LICENSE", "Text"),
             ("main.rs", "Rust"),
             ("main.ts", "TypeScript"),
             ("main.tsx", "TypeScript"),
@@ -456,6 +655,7 @@ mod tests {
             ("styles.less", "CSS"),
             ("config.json", "JSON"),
             ("config.toml", "TOML"),
+            ("uv.lock", "Lockfile"),
             ("config.yaml", "YAML"),
             ("config.yml", "YAML"),
             ("README.md", "Markdown"),
@@ -468,6 +668,9 @@ mod tests {
             ("Main.java", "Java"),
             ("Main.kt", "Kotlin"),
             ("Main.kts", "Kotlin"),
+            ("build.gradle", "Groovy"),
+            ("build.gvy", "Groovy"),
+            ("script.gy", "Groovy"),
             ("Main.swift", "Swift"),
             ("main.c", "C"),
             ("main.h", "C"),
@@ -504,10 +707,14 @@ mod tests {
         let repo = test_directory();
         fs::create_dir_all(repo.join("node_modules/package")).unwrap();
         fs::create_dir_all(repo.join(".venv/lib")).unwrap();
+        fs::create_dir_all(repo.join(".nox/tests")).unwrap();
+        fs::create_dir_all(repo.join(".ruff_cache")).unwrap();
         fs::create_dir_all(repo.join("target/debug")).unwrap();
         fs::write(repo.join("main.rs"), "").unwrap();
         fs::write(repo.join("node_modules/package/index.js"), "").unwrap();
         fs::write(repo.join(".venv/lib/site.py"), "").unwrap();
+        fs::write(repo.join(".nox/tests/python"), "").unwrap();
+        fs::write(repo.join(".ruff_cache/cache"), "").unwrap();
         fs::write(repo.join("target/debug/output"), "").unwrap();
 
         let file_types = categorize_files(&repo);
@@ -516,5 +723,19 @@ mod tests {
         assert_eq!(file_types.len(), 1);
 
         fs::remove_dir_all(repo).unwrap();
+    }
+
+    fn run_git(repo: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

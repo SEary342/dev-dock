@@ -4,8 +4,7 @@ Implementation checklist for wiring the React frontend (`src/`) to the Rust / Ta
 
 ## Future Features
 
-- Language Breakdown bar
-- Contributer Breakdown
+- Contributer Breakdown (and commit heatmap - grab the one from knit row counter/componetize it)
 - GitLab/Github integration
 - GitOx branch management
 - Branch creation / quick pull
@@ -14,30 +13,30 @@ Implementation checklist for wiring the React frontend (`src/`) to the Rust / Ta
 
 ## 1. Versioned User-Level Configuration & Persistence
 
-- [ ] Define versioned config structs (`version: 1`) in Rust (`serde` / `serde_json`), preserving unknown fields (`#[serde(flatten)]`) so config upgrades never silently drop user data.
-- [ ] Resolve OS-appropriate user config directory via Tauri path APIs (`app.path().app_config_dir()`), never hardcoding user home paths or writing config into target repositories.
+- [x] Define versioned config structs (`version: 1`) in Rust (`serde` / `serde_json`), preserving unknown fields (`#[serde(flatten)]`) so config upgrades never silently drop user data.
+- [x] Resolve OS-appropriate user config directory via Tauri path APIs (`app.path().app_config_dir()`), never hardcoding user home paths or writing config into target repositories.
 - [ ] Persist and load:
-  - [ ] `GlobalSettings` (discovery folders, `scriptLibraryPath`, `uvBinary`, PTY scrollback, confirmation rules, auto-expand PTY behavior)
-  - [ ] Custom `ContextGroup[]` and context-to-group assignments (keyed by canonical repository/worktree identity rather than display label)
-  - [ ] Registered operations across the frontend's actual `OperationSource` values (`script-library`, `discovered`, `local-project`, `ad-hoc`), including discovered-operation visibility overrides
-  - [ ] Per-project `OperationPreset` values and context-scoped environment overrides
-  - [ ] Centralized `LibraryScript` metadata
+  - [x] `GlobalSettings` (discovery folders, `scriptLibraryPath`, `uvBinary`, PTY scrollback, confirmation rules, auto-expand PTY behavior)
+  - [x] Custom `ContextGroup[]` and context-to-group assignments (keyed by canonical repository/worktree identity rather than display label)
+  - [x] Registered operations across the frontend's actual `OperationSource` values (`script-library`, `discovered`, `local-project`, `ad-hoc`), including discovered-operation visibility overrides
+  - [x] Per-project `OperationPreset` values and context-scoped environment overrides
+  - [x] Centralized `LibraryScript` metadata
 - [ ] Expose Tauri commands (thin handlers delegating to config module):
-  - [ ] `load_workbench_config`
-  - [ ] `save_global_settings`
-  - [ ] `create_group` / `rename_group` / `delete_group`
-  - [ ] `assign_context_group`
-  - [ ] `register_operation` / `remove_operation`
-  - [ ] `save_operation_preset` / `save_context_env_overrides`
+  - [x] `load_workbench_config`
+  - [x] `save_global_settings`
+  - [x] `create_group` / `rename_group` / `delete_group`
+  - [x] `assign_context_group`
+  - [x] `register_operation` / `remove_operation`
+  - [x] `save_operation_preset` / `save_context_env_overrides`
 
 ---
 
 ## 2. Read-Only Git Repository & Worktree Discovery
 
-- [ ] Scan configured `discoveryFolders` read-only without modifying repository files.
-- [ ] Detect Git repositories and linked worktrees (`git worktree list --porcelain` or inspecting `.git` files/directories).
-- [ ] Treat each worktree as its own `WorkingContext` with distinct `workingDir` (`path`), `commonGitDir`, active `branch`, and `isWorktree` flag.
-- [ ] Expose `discover_contexts` Tauri command (plus native folder/file picker integration via `tauri-plugin-dialog` for discovery folders and `path`-typed operation arguments).
+- [x] Scan configured `discoveryFolders` read-only without modifying repository files.
+- [x] Detect Git repositories and linked worktrees (`git worktree list --porcelain` or inspecting `.git` files/directories).
+- [x] Treat each worktree as its own `WorkingContext` with distinct `workingDir` (`path`), `commonGitDir`, active `branch`, and `isWorktree` flag.
+- [x] Expose repository discovery through a Tauri command with native folder selection via `tauri-plugin-dialog` for discovery folders.
 
 ---
 

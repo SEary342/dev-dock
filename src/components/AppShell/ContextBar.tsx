@@ -7,6 +7,7 @@ import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined"
 import TerminalOutlinedIcon from "@mui/icons-material/TerminalOutlined"
 import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined"
 import ViewInArIcon from "@mui/icons-material/ViewInAr"
+import RepositoryTypeChips from "../RepositoryTypeChips"
 import type { ContextBarProps, ProjectTab } from "./types"
 
 export default function ContextBar({
@@ -66,6 +67,16 @@ export default function ContextBar({
                 "& .MuiChip-label": { overflow: "hidden", textOverflow: "ellipsis" },
               }}
             />
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 0.5,
+                flexShrink: 0,
+              }}
+            >
+              <RepositoryTypeChips types={activeContext.repoTypes} />
+            </Box>
             <Typography
               variant="caption"
               color="text.secondary"

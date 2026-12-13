@@ -1,3 +1,4 @@
+mod config;
 pub mod repositories;
 mod vscode;
 
@@ -5,9 +6,22 @@ mod vscode;
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            config::load_workbench_config,
+            config::save_global_settings,
+            config::create_group,
+            config::rename_group,
+            config::delete_group,
+            config::assign_context_group,
+            config::register_operation,
+            config::remove_operation,
+            config::save_operation_preset,
+            config::save_context_env_overrides,
+            config::register_library_script,
             repositories::discover_repositories,
+            repositories::refresh_repository_git,
             vscode::open_repository_in_vscode
         ])
         .run(tauri::generate_context!())

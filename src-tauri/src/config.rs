@@ -1,0 +1,453 @@
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use tauri::Manager;
+
+const CONFIG_VERSION: u32 = 1;
+const CONFIG_FILE_NAME: &str = "devdock.json";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalSettings {
+    pub discovery_folders: Vec<String>,
+    pub script_library_path: String,
+    pub uv_binary: String,
+    pub scrollback_lines: u32,
+    pub confirm_modifying_ops: bool,
+    pub auto_expand_pty_on_run: bool,
+    #[serde(flatten)]
+    pub unknown: Map<String, Value>,
+}
+
+impl Default for GlobalSettings {
+    fn default() -> Self {
+        Self {
+            discovery_folders: vec!["~/Code".to_string()],
+            script_library_path: "~/.config/devdock/scripts".to_string(),
+            uv_binary: "uv".to_string(),
+            scrollback_lines: 5000,
+            confirm_modifying_ops: true,
+            auto_expand_pty_on_run: true,
+            unknown: Map::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(flatten)]
+    pub unknown: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextEnvironmentOverrides {
+    pub context_id: String,
+    pub variables: HashMap<String, String>,
+    #[serde(flatten)]
+    pub unknown: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchConfig {
+    pub version: u32,
+    pub global_settings: GlobalSettings,
+    pub groups: Vec<ContextGroup>,
+    pub context_assignments: HashMap<String, String>,
+    pub operations: Vec<Value>,
+    pub operation_presets: Vec<Value>,
+    pub context_env_overrides: Vec<ContextEnvironmentOverrides>,
+    pub library_scripts: Vec<Value>,
+    #[serde(flatten)]
+    pub unknown: Map<String, Value>,
+}
+
+impl Default for WorkbenchConfig {
+    fn default() -> Self {
+        Self {
+            version: CONFIG_VERSION,
+            global_settings: GlobalSettings::default(),
+            groups: vec![
+                ContextGroup {
+                    id: "pinned".to_string(),
+                    name: "Pinned".to_string(),
+                    unknown: Map::new(),
+                },
+                ContextGroup {
+                    id: "workspace".to_string(),
+                    name: "Workspace".to_string(),
+                    unknown: Map::new(),
+                },
+            ],
+            context_assignments: HashMap::new(),
+            operations: Vec::new(),
+            operation_presets: Vec::new(),
+            context_env_overrides: Vec::new(),
+            library_scripts: Vec::new(),
+            unknown: Map::new(),
+        }
+    }
+}
+
+#[tauri::command]
+pub fn load_workbench_config<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<WorkbenchConfig, String> {
+    load_config_from_path(&config_path(&app)?)
+}
+
+#[tauri::command]
+pub fn save_global_settings<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    settings: GlobalSettings,
+) -> Result<WorkbenchConfig, String> {
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    config.global_settings = settings;
+    save_config_to_path(&path, &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn create_group<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    name: String,
+) -> Result<ContextGroup, String> {
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Group name cannot be empty".to_string());
+    }
+    if config.groups.iter().any(|group| group.name == name) {
+        return Err(format!("A group named \"{name}\" already exists"));
+    }
+
+    let group = ContextGroup {
+        id: unique_group_id(),
+        name: name.to_string(),
+        unknown: Map::new(),
+    };
+    config.groups.push(group.clone());
+    save_config_to_path(&path, &config)?;
+    Ok(group)
+}
+
+#[tauri::command]
+pub fn rename_group<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    group_id: String,
+    name: String,
+) -> Result<WorkbenchConfig, String> {
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Group name cannot be empty".to_string());
+    }
+    let group = config
+        .groups
+        .iter_mut()
+        .find(|group| group.id == group_id)
+        .ok_or_else(|| format!("Unknown group: {group_id}"))?;
+    group.name = name.to_string();
+    save_config_to_path(&path, &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn delete_group<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    group_id: String,
+) -> Result<WorkbenchConfig, String> {
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    if config.groups.len() <= 1 {
+        return Err("At least one context group is required".to_string());
+    }
+    let original_length = config.groups.len();
+    config.groups.retain(|group| group.id != group_id);
+    if config.groups.len() == original_length {
+        return Err(format!("Unknown group: {group_id}"));
+    }
+    config
+        .context_assignments
+        .retain(|_, assigned_group| assigned_group != &group_id);
+    save_config_to_path(&path, &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn assign_context_group<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    context_id: String,
+    group_id: String,
+) -> Result<WorkbenchConfig, String> {
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    if !config.groups.iter().any(|group| group.id == group_id) {
+        return Err(format!("Unknown group: {group_id}"));
+    }
+    config.context_assignments.insert(context_id, group_id);
+    save_config_to_path(&path, &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn register_operation<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    operation: Value,
+) -> Result<WorkbenchConfig, String> {
+    let operation_id = operation
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Operation is missing a string id".to_string())?
+        .to_string();
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    if let Some(existing) = config
+        .operations
+        .iter_mut()
+        .find(|existing| existing.get("id").and_then(Value::as_str) == Some(&operation_id))
+    {
+        *existing = operation;
+    } else {
+        config.operations.push(operation);
+    }
+    save_config_to_path(&path, &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn remove_operation<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    operation_id: String,
+) -> Result<WorkbenchConfig, String> {
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    config.operations.retain(|operation| {
+        operation.get("id").and_then(Value::as_str) != Some(operation_id.as_str())
+    });
+    save_config_to_path(&path, &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn save_operation_preset<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    operation_id: String,
+    preset: Value,
+) -> Result<WorkbenchConfig, String> {
+    let preset_id = preset
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Operation preset is missing a string id".to_string())?
+        .to_string();
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    let mut stored_preset = preset;
+    stored_preset
+        .as_object_mut()
+        .ok_or_else(|| "Operation preset must be an object".to_string())?
+        .insert("operationId".to_string(), Value::String(operation_id));
+
+    if let Some(existing) = config
+        .operation_presets
+        .iter_mut()
+        .find(|existing| existing.get("id").and_then(Value::as_str) == Some(&preset_id))
+    {
+        *existing = stored_preset;
+    } else {
+        config.operation_presets.push(stored_preset);
+    }
+    save_config_to_path(&path, &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn save_context_env_overrides<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    context_id: String,
+    variables: HashMap<String, String>,
+) -> Result<WorkbenchConfig, String> {
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    let override_entry = ContextEnvironmentOverrides {
+        context_id: context_id.clone(),
+        variables,
+        unknown: Map::new(),
+    };
+    if let Some(existing) = config
+        .context_env_overrides
+        .iter_mut()
+        .find(|entry| entry.context_id == context_id)
+    {
+        *existing = override_entry;
+    } else {
+        config.context_env_overrides.push(override_entry);
+    }
+    save_config_to_path(&path, &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn register_library_script<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    script: Value,
+) -> Result<WorkbenchConfig, String> {
+    let script_id = script
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Library script is missing a string id".to_string())?
+        .to_string();
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    if let Some(existing) = config
+        .library_scripts
+        .iter_mut()
+        .find(|existing| existing.get("id").and_then(Value::as_str) == Some(&script_id))
+    {
+        *existing = script;
+    } else {
+        config.library_scripts.push(script);
+    }
+    save_config_to_path(&path, &config)?;
+    Ok(config)
+}
+
+fn config_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|path| path.join(CONFIG_FILE_NAME))
+        .map_err(|error| format!("Could not resolve app config directory: {error}"))
+}
+
+fn load_config_from_path(path: &Path) -> Result<WorkbenchConfig, String> {
+    if !path.exists() {
+        return Ok(WorkbenchConfig::default());
+    }
+
+    let contents = fs::read_to_string(path)
+        .map_err(|error| format!("Could not read config at {}: {error}", path.display()))?;
+    let config: WorkbenchConfig = serde_json::from_str(&contents)
+        .map_err(|error| format!("Could not parse config at {}: {error}", path.display()))?;
+    if config.version != CONFIG_VERSION {
+        return Err(format!(
+            "Unsupported config version {} at {}; expected {CONFIG_VERSION}",
+            config.version,
+            path.display()
+        ));
+    }
+
+    Ok(config)
+}
+
+fn save_config_to_path(path: &Path, config: &WorkbenchConfig) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("Config path has no parent: {}", path.display()))?;
+    fs::create_dir_all(parent).map_err(|error| {
+        format!(
+            "Could not create config directory {}: {error}",
+            parent.display()
+        )
+    })?;
+    let contents = serde_json::to_string_pretty(config)
+        .map_err(|error| format!("Could not serialize config: {error}"))?;
+    fs::write(path, format!("{contents}\n"))
+        .map_err(|error| format!("Could not write config at {}: {error}", path.display()))
+}
+
+fn unique_group_id() -> String {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("group-{timestamp}")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    static NEXT_TEST_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+
+    fn test_config_path() -> PathBuf {
+        let sequence = NEXT_TEST_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("dev-dock-config-{}-{sequence}", std::process::id()))
+    }
+
+    #[test]
+    fn returns_defaults_when_config_does_not_exist() {
+        let path = test_config_path();
+
+        let config = load_config_from_path(&path).unwrap();
+
+        assert_eq!(config.version, CONFIG_VERSION);
+        assert_eq!(config.global_settings.discovery_folders, vec!["~/Code"]);
+    }
+
+    #[test]
+    fn round_trips_config_and_preserves_unknown_fields() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        let mut config = WorkbenchConfig::default();
+        config
+            .unknown
+            .insert("futureTopLevel".to_string(), Value::Bool(true));
+        config.global_settings.unknown.insert(
+            "futureSetting".to_string(),
+            Value::String("preserved".to_string()),
+        );
+
+        save_config_to_path(&path, &config).unwrap();
+        let loaded = load_config_from_path(&path).unwrap();
+
+        assert_eq!(loaded.unknown["futureTopLevel"], Value::Bool(true));
+        assert_eq!(
+            loaded.global_settings.unknown["futureSetting"],
+            Value::String("preserved".to_string())
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_unsupported_config_versions() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        let mut config = WorkbenchConfig::default();
+        config.version = CONFIG_VERSION + 1;
+        fs::write(&path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
+
+        assert!(load_config_from_path(&path).is_err());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_malformed_config() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        fs::write(&path, "{invalid").unwrap();
+
+        assert!(load_config_from_path(&path).is_err());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+}

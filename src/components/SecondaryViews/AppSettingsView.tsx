@@ -16,10 +16,15 @@ import {
 import AddIcon from "@mui/icons-material/Add"
 import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined"
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined"
+import { open } from "@tauri-apps/plugin-dialog"
 import devdockLogo from "../../assets/devdock-logo.svg"
 import type { AppSettingsViewProps } from "./types"
 
-export default function AppSettingsView({ settings, onUpdateSettings }: AppSettingsViewProps) {
+export default function AppSettingsView({
+  settings,
+  onUpdateSettings,
+  onPickerError,
+}: AppSettingsViewProps) {
   const [newFolder, setNewFolder] = useState("")
 
   const addDiscoveryFolder = (event: React.FormEvent) => {
@@ -38,6 +43,24 @@ export default function AppSettingsView({ settings, onUpdateSettings }: AppSetti
       ...settings,
       discoveryFolders: settings.discoveryFolders.filter((item) => item !== folder),
     })
+  }
+
+  const browseDiscoveryFolder = async () => {
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "Choose a project discovery folder",
+      })
+      if (typeof selected !== "string" || settings.discoveryFolders.includes(selected)) return
+
+      onUpdateSettings({
+        ...settings,
+        discoveryFolders: [...settings.discoveryFolders, selected],
+      })
+    } catch (error) {
+      onPickerError(error)
+    }
   }
 
   return (
@@ -162,6 +185,14 @@ export default function AppSettingsView({ settings, onUpdateSettings }: AppSetti
               disabled={!newFolder.trim()}
             >
               Add
+            </Button>
+            <Button
+              type="button"
+              variant="outlined"
+              startIcon={<FolderOutlinedIcon fontSize="small" />}
+              onClick={() => void browseDiscoveryFolder()}
+            >
+              Browse
             </Button>
           </Box>
         </Paper>
