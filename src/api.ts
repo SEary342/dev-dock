@@ -16,17 +16,18 @@ export const loadWorkbenchConfig = () => invoke<WorkbenchConfig>("load_workbench
 export const saveGlobalSettings = (settings: GlobalSettings) =>
   invoke<WorkbenchConfig>("save_global_settings", { settings })
 
-export const createGroup = (name: string) =>
-  invoke<ContextGroup>("create_group", { name })
+export const createGroup = (name: string) => invoke<ContextGroup>("create_group", { name })
 
 export const renameGroup = (groupId: string, name: string) =>
   invoke<WorkbenchConfig>("rename_group", { groupId, name })
 
-export const deleteGroup = (groupId: string) =>
-  invoke<WorkbenchConfig>("delete_group", { groupId })
+export const deleteGroup = (groupId: string) => invoke<WorkbenchConfig>("delete_group", { groupId })
 
 export const assignContextGroup = (contextId: string, groupId: string) =>
   invoke<WorkbenchConfig>("assign_context_group", { contextId, groupId })
+
+export const setContextTrusted = (contextId: string, trusted: boolean) =>
+  invoke<WorkbenchConfig>("set_context_trusted", { contextId, trusted })
 
 export const registerOperation = (operation: Operation) =>
   invoke<WorkbenchConfig>("register_operation", { operation })
@@ -34,8 +35,14 @@ export const registerOperation = (operation: Operation) =>
 export const removeOperation = (operationId: string) =>
   invoke<WorkbenchConfig>("remove_operation", { operationId })
 
-export const registerLibraryScript = (script: LibraryScript) =>
-  invoke<WorkbenchConfig>("register_library_script", { script })
+export const listLibraryScripts = (scriptLibraryPath: string) =>
+  invoke<LibraryScript[]>("list_library_scripts", { scriptLibraryPath })
+
+export const createLibraryScript = (script: LibraryScript) =>
+  invoke<LibraryScript>("create_library_script", { script })
+
+export const validateOperation = (operation: Operation, contextPath: string) =>
+  invoke<void>("validate_operation", { operation, contextPath })
 
 export const discoverRepositories = async (
   discoveryFolders: string[],
@@ -71,6 +78,7 @@ export const mapDiscoveredRepositories = (
   discovered: DiscoveredRepository[],
   contextAssignments: Record<string, string>,
   fallbackGroupId: string,
+  trustedContextIds: string[],
 ): WorkingContext[] => {
   const uniqueRepositories = [...new Map(discovered.map((repo) => [repo.path, repo])).values()]
 
@@ -86,6 +94,7 @@ export const mapDiscoveredRepositories = (
     fileTypes: repo.fileTypes,
     groupId: contextAssignments[repo.path] ?? fallbackGroupId,
     tags: repo.repoTypes.map((repoType) => repoType.toLowerCase()),
+    trusted: trustedContextIds.includes(repo.path),
   }))
 }
 

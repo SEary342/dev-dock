@@ -55,16 +55,17 @@ Implementation checklist for wiring the React frontend (`src/`) to the Rust / Ta
 
 ## 4. Centralized Script Library (`OperationSource = "script-library"`)
 
-- [ ] Scan `scriptLibraryPath` (`~/.config/devdock/scripts` by default) to list available scripts (`uv` Python, `bash`, `node`).
-- [ ] Parse optional script metadata (description, explicit dependencies, typed argument definitions) without executing scripts on scan.
-- [ ] Expose `list_library_scripts` and `create_library_script` Tauri commands.
+- [x] Scan `scriptLibraryPath` (`~/.config/devdock/scripts` by default) to list available scripts (`uv` Python, `bash`, `node`).
+- [x] Parse optional script metadata (description, explicit dependencies, typed argument definitions) without executing scripts on scan.
+- [x] Expose `list_library_scripts` and `create_library_script` Tauri commands.
 
 ---
 
 ## 5. Local Project & Ad Hoc Operations
 
-- [ ] **Local Project Scripts (`local-project`):** validate relative path resolves inside the selected `WorkingContext` directory and check existence/executable permissions before spawning.
-- [ ] **Ad Hoc Operations (`ad-hoc`):** support the frontend's `command`, `python`, and `shell` kinds. Store registered inline Python or Shell bodies in user-level config and execute via stdin (`uv run -` / `bash -s`) or an app-owned temporary file with restrictive permissions—never writing files into the target repository. Keep one-off command execution distinct from saved script definitions.
+- [x] **Local Project Scripts (`local-project`):** validate relative path resolves inside the selected `WorkingContext` directory and check existence/executable permissions before registration.
+- [x] **Ad Hoc Operations (`ad-hoc`):** support the frontend's `command`, `python`, and `shell` kinds, persist registered bodies in user-level config, and allow saved ad hoc commands to be edited.
+- [ ] Execute ad hoc operations via stdin (`uv run -` / `bash -s`) or an app-owned temporary file as part of the process-execution milestone.
 
 ---
 

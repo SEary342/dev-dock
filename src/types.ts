@@ -12,6 +12,7 @@ export type WorkingContext = {
   fileTypes: Record<string, number>
   groupId: ContextGroupId
   tags: string[]
+  trusted: boolean
 }
 
 export type ContextGroup = {
@@ -28,6 +29,7 @@ export type LibraryScript = {
   runtime: ScriptRuntime
   description: string
   dependencies: string[]
+  args: OperationArg[]
 }
 
 type OperationArgType = "text" | "number" | "boolean" | "select" | "path" | "dynamic"
@@ -145,6 +147,7 @@ export type WorkbenchConfig = {
   globalSettings: GlobalSettings
   groups: ContextGroup[]
   contextAssignments: Record<string, string>
+  trustedContextIds: string[]
   operations: Operation[]
   operationPresets: unknown[]
   contextEnvOverrides: unknown[]

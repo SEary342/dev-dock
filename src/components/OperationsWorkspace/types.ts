@@ -14,6 +14,7 @@ export type OperationsWorkspaceProps = {
   uvBinary: string
   confirmModifyingOps: boolean
   runs: TerminalRun[]
+  trusted: boolean
   onRunOperation: (
     operation: Operation,
     values: Record<string, OperationArgValue>,
@@ -24,6 +25,7 @@ export type OperationsWorkspaceProps = {
   onOpenRegisterDialog: () => void
   onRemoveOperation: (operationId: string) => void
   onToggleHidden: (operationId: string) => void
+  onUpdateOperation: (operation: Operation) => void
 }
 
 export type OperationListProps = {
@@ -35,6 +37,7 @@ export type OperationListProps = {
   showHidden: boolean
   hiddenCount: number
   lastRunByOperation: Map<string, TerminalRun>
+  trusted: boolean
   onQueryChange: (query: string) => void
   onShowHiddenChange: () => void
   onSelectOperation: (operationId: string) => void
@@ -61,6 +64,7 @@ export type OperationInspectorProps = {
   commandPreview: string
   lastRun: TerminalRun | undefined
   activeRun: TerminalRun | undefined
+  trusted: boolean
   onSetArgValue: (key: string, value: OperationArgValue) => void
   onApplyPreset: (presetId: string) => void
   onResetArgs: () => void
@@ -69,4 +73,5 @@ export type OperationInspectorProps = {
   onInspectScript: (scriptId: string) => void
   onRemoveOperation: (operationId: string) => void
   onToggleHidden: (operationId: string) => void
+  onUpdateOperation: (operation: Operation) => void
 }

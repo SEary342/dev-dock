@@ -30,7 +30,9 @@ export default function PrimaryWorkspace({
   onOpenRegisterDialog,
   onRemoveOperation,
   onToggleHidden,
+  onUpdateOperation,
   onChangeGroup,
+  onChangeTrust,
   onChangePipeline,
   onSelectScript,
   onAddScript,
@@ -64,12 +66,14 @@ export default function PrimaryWorkspace({
             uvBinary={uvBinary}
             confirmModifyingOps={confirmModifyingOps}
             runs={runs}
+            trusted={activeContext.trusted}
             onRunOperation={onRunOperation}
             onStopRun={onStopRun}
             onInspectScript={onInspectScript}
             onOpenRegisterDialog={onOpenRegisterDialog}
             onRemoveOperation={onRemoveOperation}
             onToggleHidden={onToggleHidden}
+            onUpdateOperation={onUpdateOperation}
           />
         )}
 
@@ -81,6 +85,7 @@ export default function PrimaryWorkspace({
             onChangeGroup={onChangeGroup}
             onOpenRegisterDialog={onOpenRegisterDialog}
             onRemoveOperation={onRemoveOperation}
+            onChangeTrust={onChangeTrust}
           />
         )}
 

@@ -5,6 +5,7 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
+  DialogContentText,
   DialogTitle,
   Divider,
   ListItemIcon,
@@ -31,6 +32,7 @@ type AppOverlaysProps = {
   groupNameInput: string
   registerDialogOpen: boolean
   activeContext: WorkingContext
+  trustPromptContextId: string
   scripts: LibraryScript[]
   scriptLibraryPath: string
   onCloseEditorError: () => void
@@ -45,6 +47,8 @@ type AppOverlaysProps = {
   onSaveGroup: (event: React.FormEvent) => void
   onCloseRegisterDialog: () => void
   onRegisterOperation: (operation: Operation) => void
+  onCloseTrustPrompt: () => void
+  onTrustPromptContext: (contextId: string) => void
 }
 
 export default function AppOverlays({
@@ -56,6 +60,7 @@ export default function AppOverlays({
   groupNameInput,
   registerDialogOpen,
   activeContext,
+  trustPromptContextId,
   scripts,
   scriptLibraryPath,
   onCloseEditorError,
@@ -70,6 +75,8 @@ export default function AppOverlays({
   onSaveGroup,
   onCloseRegisterDialog,
   onRegisterOperation,
+  onCloseTrustPrompt,
+  onTrustPromptContext,
 }: AppOverlaysProps) {
   return (
     <>
@@ -166,6 +173,38 @@ export default function AppOverlays({
         scriptLibraryPath={scriptLibraryPath}
         onRegister={onRegisterOperation}
       />
+
+      <Dialog
+        open={Boolean(trustPromptContextId)}
+        onClose={onCloseTrustPrompt}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Trust this repository?</DialogTitle>
+        <DialogContent>
+          <Alert severity="warning">
+            Repository scripts and commands can modify files, access credentials, and run arbitrary
+            code. Only trust repositories you review and trust.
+          </Alert>
+          <DialogContentText sx={{ mt: 2 }}>
+            Trust{" "}
+            <Box component="span" sx={{ fontFamily: "monospace" }}>
+              {activeContext.path}
+            </Box>
+            ?
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={onCloseTrustPrompt}>Not Now</Button>
+          <Button
+            variant="contained"
+            color="warning"
+            onClick={() => onTrustPromptContext(trustPromptContextId)}
+          >
+            Trust Repository
+          </Button>
+        </DialogActions>
+      </Dialog>
     </>
   )
 }

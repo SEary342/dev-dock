@@ -2,20 +2,23 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Box } from "@mui/material"
 import {
   assignContextGroup,
+  createLibraryScript,
   createGroup,
   deleteGroup as deleteGroupApi,
   discoverLocalScripts,
   discoverRepositories,
+  listLibraryScripts,
   loadWorkbenchConfig,
   mapDiscoveredRepositories,
   mapDiscoveredScripts,
   openRepositoryInVSCode,
   refreshRepositoryGit,
-  registerLibraryScript,
   registerOperation,
   removeOperation as removeOperationApi,
   renameGroup,
   saveGlobalSettings,
+  setContextTrusted,
+  validateOperation,
 } from "./api"
 import {
   clearRun,
@@ -78,6 +81,7 @@ const emptyWorkingContext: WorkingContext = {
   fileTypes: {},
   groupId: "",
   tags: [],
+  trusted: false,
 }
 
 function App() {
@@ -106,6 +110,7 @@ function App() {
     context: WorkingContext
   } | null>(null)
   const [openEditorError, setOpenEditorError] = useState<string | null>(null)
+  const [trustPromptContextId, setTrustPromptContextId] = useState("")
 
   const [activeArea, setActiveArea] = useState<ActiveArea>("project")
   const [projectTab, setProjectTab] = useState<ProjectTab>("operations")
@@ -175,16 +180,23 @@ function App() {
           setScripts(config.libraryScripts)
           setSelectedScriptId(config.libraryScripts[0].id)
         }
+        const libraryScripts = await listLibraryScripts(config.globalSettings.scriptLibraryPath)
+        if (!active) return
+        setScripts(libraryScripts)
+        setSelectedScriptId(libraryScripts[0]?.id ?? "")
 
         const discoveredContexts = mapDiscoveredRepositories(
           await discoverRepositories(config.globalSettings.discoveryFolders),
           config.contextAssignments,
           config.groups[0]?.id ?? defaultGroups[0].id,
+          config.trustedContextIds,
         )
         if (!active) return
 
         setContexts(discoveredContexts)
         setActiveContextId(discoveredContexts[0]?.id ?? "")
+        const initialContext = discoveredContexts[0]
+        setTrustPromptContextId(initialContext && !initialContext.trusted ? initialContext.id : "")
         const discoveredOperations = await discoverContexts(discoveredContexts)
         if (!active) return
         setOperations((current) => mergeDiscoveredOperations(current, discoveredOperations))
@@ -216,6 +228,7 @@ function App() {
         await discoverRepositories(globalSettings.discoveryFolders),
         contextAssignments,
         groups[0]?.id ?? defaultGroups[0].id,
+        contexts.filter((context) => context.trusted).map((context) => context.id),
       )
       setContexts(discoveredContexts)
       setActiveContextId((current) =>
@@ -245,6 +258,7 @@ function App() {
     setActiveArea("project")
 
     if (!selectedContext) return
+    if (!selectedContext.trusted) setTrustPromptContextId(contextId)
 
     void refreshRepositoryGit(selectedContext.path)
       .then((metadata) =>
@@ -274,6 +288,16 @@ function App() {
         setContextMenu(null)
       })
       .catch((error) => reportBackendError("assign repository group", error))
+  }
+
+  const updateContextTrust = (contextId: string, trusted: boolean) => {
+    void setContextTrusted(contextId, trusted)
+      .then(() =>
+        setContexts((previous) =>
+          previous.map((context) => (context.id === contextId ? { ...context, trusted } : context)),
+        ),
+      )
+      .catch((error) => reportBackendError("update repository trust", error))
   }
 
   const openCreateGroupDialog = () => {
@@ -328,7 +352,8 @@ function App() {
   }
 
   const handleRegisterOperation = (operation: Operation) => {
-    void registerOperation(operation)
+    void validateOperation(operation, activeContext.path)
+      .then(() => registerOperation(operation))
       .then(() => setOperations((previous) => [operation, ...previous]))
       .catch((error) => reportBackendError("register operation", error))
   }
@@ -348,11 +373,27 @@ function App() {
       .catch((error) => reportBackendError("update operation", error))
   }
 
+  const handleUpdateOperation = (operation: Operation) => {
+    void validateOperation(operation, activeContext.path)
+      .then(() => registerOperation(operation))
+      .then(() =>
+        setOperations((previous) =>
+          previous.map((existing) => (existing.id === operation.id ? operation : existing)),
+        ),
+      )
+      .catch((error) => reportBackendError("update operation", error))
+  }
+
   const handleRunOperation = (
     operation: Operation,
     _values: Record<string, OperationArgValue>,
     command: string,
   ) => {
+    if (!activeContext.trusted) {
+      setTrustPromptContextId(activeContext.id)
+      return
+    }
+
     const newId = `run-${Date.now()}`
     const newRun = createOperationRun(
       operation,
@@ -376,6 +417,11 @@ function App() {
   }
 
   const handleRunAdHoc = (rawCommand: string) => {
+    if (!activeContext.trusted) {
+      setTrustPromptContextId(activeContext.id)
+      return
+    }
+
     const newId = `run-${Date.now()}`
     const newRun = createAdHocRun(rawCommand, activeContext, newId, new Date().toISOString())
     setRuns((previous) => [newRun, ...previous])
@@ -500,7 +546,9 @@ function App() {
           onOpenRegisterDialog={() => setRegisterDialogOpen(true)}
           onRemoveOperation={handleRemoveOperation}
           onToggleHidden={handleToggleOperationHidden}
+          onUpdateOperation={handleUpdateOperation}
           onChangeGroup={moveContextToGroup}
+          onChangeTrust={updateContextTrust}
           onChangePipeline={(stages) =>
             setCheckPipelines((previous) => ({
               ...previous,
@@ -509,13 +557,15 @@ function App() {
           }
           onSelectScript={setSelectedScriptId}
           onAddScript={(created) => {
-            void registerLibraryScript(created)
+            void createLibraryScript(created)
               .then(() => setScripts((previous) => [created, ...previous]))
               .catch((error) => reportBackendError("register script", error))
           }}
           onOpenGlobalSettings={() => setActiveArea("app-settings")}
           onUpdateGlobalSettings={updateGlobalSettings}
-          onGlobalSettingsError={(error) => reportBackendError("open discovery folder picker", error)}
+          onGlobalSettingsError={(error) =>
+            reportBackendError("open discovery folder picker", error)
+          }
           onTogglePty={() => setPtyOpen((previous) => !previous)}
           onSelectRun={setActiveRunId}
           onRunAdHoc={handleRunAdHoc}
@@ -531,6 +581,7 @@ function App() {
         groupNameInput={groupNameInput}
         registerDialogOpen={registerDialogOpen}
         activeContext={activeContext}
+        trustPromptContextId={trustPromptContextId}
         scripts={scripts}
         scriptLibraryPath={globalSettings.scriptLibraryPath}
         onCloseEditorError={() => setOpenEditorError(null)}
@@ -545,6 +596,11 @@ function App() {
         onSaveGroup={saveGroupDialog}
         onCloseRegisterDialog={() => setRegisterDialogOpen(false)}
         onRegisterOperation={handleRegisterOperation}
+        onCloseTrustPrompt={() => setTrustPromptContextId("")}
+        onTrustPromptContext={(contextId) => {
+          updateContextTrust(contextId, true)
+          setTrustPromptContextId("")
+        }}
       />
     </Box>
   )

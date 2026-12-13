@@ -41,6 +41,7 @@ export default function OperationList({
   onSelectOperation,
   onQuickRun,
   onOpenRegisterDialog,
+  trusted,
 }: OperationListProps) {
   return (
     <Box
@@ -127,12 +128,21 @@ export default function OperationList({
               disablePadding
               sx={{ mb: 0.25, opacity: operation.hidden ? 0.55 : 1 }}
               secondaryAction={
-                <Tooltip title={operationRunning ? "Running" : `Quick run ${operation.name}`}>
+                <Tooltip
+                  title={
+                    !trusted
+                      ? "Trust this repository before running operations"
+                      : operationRunning
+                        ? "Running"
+                        : `Quick run ${operation.name}`
+                  }
+                >
                   <IconButton
                     size="small"
                     edge="end"
                     color={operationRunning ? "info" : "default"}
                     aria-label={`Run ${operation.name}`}
+                    disabled={!trusted}
                     onClick={(event) => {
                       event.stopPropagation()
                       onSelectOperation(operation.id)

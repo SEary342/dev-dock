@@ -11,10 +11,7 @@ import {
 } from "@icons-pack/react-simple-icons"
 import type { IconType } from "@icons-pack/react-simple-icons"
 
-const repositoryTypeDetails: Record<
-  string,
-  { icon: IconType; color: string }
-> = {
+const repositoryTypeDetails: Record<string, { icon: IconType; color: string }> = {
   Go: { icon: SiGo, color: "#00add8" },
   Groovy: { icon: SiApachegroovy, color: "#4298b8" },
   Java: { icon: SiOpenjdk, color: "#f89820" },
@@ -30,10 +27,7 @@ type RepositoryTypeChipsProps = {
   compact?: boolean
 }
 
-export default function RepositoryTypeChips({
-  types,
-  compact = false,
-}: RepositoryTypeChipsProps) {
+export default function RepositoryTypeChips({ types, compact = false }: RepositoryTypeChipsProps) {
   return (
     <>
       {types.map((type) => {

@@ -28,6 +28,7 @@ export default function ProjectSettingsPanel({
   onChangeGroup,
   onOpenRegisterDialog,
   onRemoveOperation,
+  onChangeTrust,
 }: ProjectSettingsPanelProps) {
   const [envOverride, setEnvOverride] = useState("RUST_LOG=info")
   const repoOperations = operations.filter(
@@ -128,6 +129,38 @@ export default function ProjectSettingsPanel({
           </Typography>
 
           <FileTypeBreakdown fileTypes={context.fileTypes} />
+        </Paper>
+
+        <Paper variant="outlined" sx={{ p: 2 }}>
+          <Stack spacing={1}>
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 2,
+              }}
+            >
+              <Box>
+                <Typography variant="subtitle1">Repository Trust</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Trust allows operations and scripts to execute in this repository.
+                </Typography>
+              </Box>
+              <Button
+                variant={context.trusted ? "outlined" : "contained"}
+                color={context.trusted ? "inherit" : "warning"}
+                onClick={() => onChangeTrust(context.id, !context.trusted)}
+              >
+                {context.trusted ? "Untrust Repository" : "Trust Repository"}
+              </Button>
+            </Box>
+            {!context.trusted && (
+              <Typography variant="body2" color="warning.main">
+                Operations are disabled until this repository is trusted.
+              </Typography>
+            )}
+          </Stack>
         </Paper>
 
         <Paper variant="outlined" sx={{ p: 2 }}>

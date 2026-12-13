@@ -1,4 +1,6 @@
 mod config;
+mod library_scripts;
+mod operation_validation;
 pub mod repositories;
 mod script_discovery;
 mod vscode;
@@ -16,11 +18,15 @@ pub fn run() {
             config::rename_group,
             config::delete_group,
             config::assign_context_group,
+            config::set_context_trusted,
             config::register_operation,
             config::remove_operation,
             config::save_operation_preset,
             config::save_context_env_overrides,
             config::register_library_script,
+            library_scripts::list_library_scripts,
+            library_scripts::create_library_script,
+            operation_validation::validate_operation,
             repositories::discover_repositories,
             repositories::refresh_repository_git,
             script_discovery::discover_local_scripts,

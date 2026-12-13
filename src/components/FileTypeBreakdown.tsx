@@ -34,8 +34,7 @@ const fileTypeColors: Record<string, string> = {
   Other: "#6e7681",
 }
 
-const fileTypeColor = (fileType: string) =>
-  fileTypeColors[fileType] ?? fileTypeColors.Other
+const fileTypeColor = (fileType: string) => fileTypeColors[fileType] ?? fileTypeColors.Other
 
 type FileTypeBreakdownProps = {
   fileTypes: Record<string, number>

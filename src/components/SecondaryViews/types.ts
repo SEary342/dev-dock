@@ -13,6 +13,7 @@ export type ProjectSettingsPanelProps = {
   onChangeGroup: (contextId: string, groupId: string) => void
   onOpenRegisterDialog: () => void
   onRemoveOperation: (operationId: string) => void
+  onChangeTrust: (contextId: string, trusted: boolean) => void
 }
 
 export type ScriptLibraryViewProps = {

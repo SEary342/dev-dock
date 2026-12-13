@@ -27,12 +27,14 @@ export default function OperationsWorkspace({
   uvBinary,
   confirmModifyingOps,
   runs,
+  trusted,
   onRunOperation,
   onStopRun,
   onInspectScript,
   onOpenRegisterDialog,
   onRemoveOperation,
   onToggleHidden,
+  onUpdateOperation,
 }: OperationsWorkspaceProps) {
   const [selectedOpId, setSelectedOpId] = useState(operations[0]?.id ?? "")
   const [opQuery, setOpQuery] = useState("")
@@ -165,6 +167,7 @@ export default function OperationsWorkspace({
         onShowHiddenChange={() => setShowHidden((prev) => !prev)}
         onSelectOperation={setSelectedOpId}
         onQuickRun={triggerRun}
+        trusted={trusted}
         onOpenRegisterDialog={onOpenRegisterDialog}
       />
 
@@ -186,6 +189,8 @@ export default function OperationsWorkspace({
           onInspectScript={onInspectScript}
           onRemoveOperation={onRemoveOperation}
           onToggleHidden={onToggleHidden}
+          onUpdateOperation={onUpdateOperation}
+          trusted={trusted}
         />
       ) : (
         <Box sx={{ flex: 1, minWidth: 0, overflow: "auto", p: 2 }}>

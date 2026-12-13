@@ -53,6 +53,7 @@ export default function ScriptLibraryView({
       runtime: newRuntime,
       description: newDesc.trim() || "Custom Script Library entry.",
       dependencies: [],
+      args: [],
     }
     onAddScript(created)
     onSelectScript(created.id)

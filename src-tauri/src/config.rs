@@ -64,6 +64,8 @@ pub struct WorkbenchConfig {
     pub global_settings: GlobalSettings,
     pub groups: Vec<ContextGroup>,
     pub context_assignments: HashMap<String, String>,
+    #[serde(default)]
+    pub trusted_context_ids: Vec<String>,
     pub operations: Vec<Value>,
     pub operation_presets: Vec<Value>,
     pub context_env_overrides: Vec<ContextEnvironmentOverrides>,
@@ -90,6 +92,7 @@ impl Default for WorkbenchConfig {
                 },
             ],
             context_assignments: HashMap::new(),
+            trusted_context_ids: Vec::new(),
             operations: Vec::new(),
             operation_presets: Vec::new(),
             context_env_overrides: Vec::new(),
@@ -199,6 +202,22 @@ pub fn assign_context_group<R: tauri::Runtime>(
         return Err(format!("Unknown group: {group_id}"));
     }
     config.context_assignments.insert(context_id, group_id);
+    save_config_to_path(&path, &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn set_context_trusted<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    context_id: String,
+    trusted: bool,
+) -> Result<WorkbenchConfig, String> {
+    let path = config_path(&app)?;
+    let mut config = load_config_from_path(&path)?;
+    config.trusted_context_ids.retain(|id| id != &context_id);
+    if trusted {
+        config.trusted_context_ids.push(context_id);
+    }
     save_config_to_path(&path, &config)?;
     Ok(config)
 }
@@ -325,14 +344,14 @@ pub fn register_library_script<R: tauri::Runtime>(
     Ok(config)
 }
 
-fn config_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
+pub(crate) fn config_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map(|path| path.join(CONFIG_FILE_NAME))
         .map_err(|error| format!("Could not resolve app config directory: {error}"))
 }
 
-fn load_config_from_path(path: &Path) -> Result<WorkbenchConfig, String> {
+pub(crate) fn load_config_from_path(path: &Path) -> Result<WorkbenchConfig, String> {
     if !path.exists() {
         return Ok(WorkbenchConfig::default());
     }
@@ -352,7 +371,7 @@ fn load_config_from_path(path: &Path) -> Result<WorkbenchConfig, String> {
     Ok(config)
 }
 
-fn save_config_to_path(path: &Path, config: &WorkbenchConfig) -> Result<(), String> {
+pub(crate) fn save_config_to_path(path: &Path, config: &WorkbenchConfig) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("Config path has no parent: {}", path.display()))?;
@@ -397,6 +416,44 @@ mod tests {
 
         assert_eq!(config.version, CONFIG_VERSION);
         assert_eq!(config.global_settings.discovery_folders, vec!["~/Code"]);
+        assert!(config.trusted_context_ids.is_empty());
+    }
+
+    #[test]
+    fn round_trips_trusted_context_ids() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        let mut config = WorkbenchConfig::default();
+        config
+            .trusted_context_ids
+            .push("/Users/example/project".to_string());
+
+        save_config_to_path(&path, &config).unwrap();
+        let loaded = load_config_from_path(&path).unwrap();
+
+        assert_eq!(
+            loaded.trusted_context_ids,
+            vec!["/Users/example/project".to_string()]
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn loads_existing_config_without_trusted_context_ids() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        let mut value = serde_json::to_value(WorkbenchConfig::default()).unwrap();
+        value.as_object_mut().unwrap().remove("trustedContextIds");
+        fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+
+        let loaded = load_config_from_path(&path).unwrap();
+
+        assert!(loaded.trusted_context_ids.is_empty());
+
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

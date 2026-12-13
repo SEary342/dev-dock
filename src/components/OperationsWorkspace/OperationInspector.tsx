@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react"
 import {
   Alert,
   Box,
@@ -6,12 +7,14 @@ import {
   IconButton,
   Paper,
   Stack,
+  TextField,
   Tooltip,
   Typography,
 } from "@mui/material"
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome"
 import CodeIcon from "@mui/icons-material/Code"
 import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined"
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined"
 import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined"
 import PlayArrowIcon from "@mui/icons-material/PlayArrow"
 import StopIcon from "@mui/icons-material/Stop"
@@ -45,7 +48,27 @@ export default function OperationInspector({
   onInspectScript,
   onRemoveOperation,
   onToggleHidden,
+  onUpdateOperation,
+  trusted,
 }: OperationInspectorProps) {
+  const [editingAdHoc, setEditingAdHoc] = useState(false)
+  const [adHocNameDraft, setAdHocNameDraft] = useState(operation.name)
+  const [adHocCommandDraft, setAdHocCommandDraft] = useState(operation.adHocCommand ?? "")
+
+  useEffect(() => {
+    setAdHocNameDraft(operation.name)
+    setAdHocCommandDraft(operation.adHocCommand ?? "")
+    setEditingAdHoc(false)
+  }, [operation.id, operation.name, operation.adHocCommand])
+
+  const saveAdHocCommand = () => {
+    const name = adHocNameDraft.trim()
+    const command = adHocCommandDraft.trim()
+    if (!name || !command) return
+    onUpdateOperation({ ...operation, name, adHocCommand: command })
+    setEditingAdHoc(false)
+  }
+
   return (
     <Box sx={{ flex: 1, minWidth: 0, overflow: "auto", p: 2 }}>
       <Stack spacing={2} sx={{ maxWidth: 740 }}>
@@ -106,18 +129,27 @@ export default function OperationInspector({
               />
             )}
             {operation.source === "ad-hoc" && (
-              <Chip
-                icon={<TerminalOutlinedIcon sx={{ fontSize: "14px !important" }} />}
-                label={
-                  operation.adHocKind === "command"
-                    ? "Ad hoc command"
-                    : operation.adHocKind === "python"
-                      ? "Ad hoc Python (uv)"
-                      : "Ad hoc Shell (.sh)"
-                }
-                variant="outlined"
-                sx={{ mt: 1, fontFamily: "monospace" }}
-              />
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                <Chip
+                  icon={<TerminalOutlinedIcon sx={{ fontSize: "14px !important" }} />}
+                  label={
+                    operation.adHocKind === "command"
+                      ? "Ad hoc command"
+                      : operation.adHocKind === "python"
+                        ? "Ad hoc Python (uv)"
+                        : "Ad hoc Shell (.sh)"
+                  }
+                  variant="outlined"
+                  sx={{ fontFamily: "monospace" }}
+                />
+                <Button
+                  size="small"
+                  startIcon={<EditOutlinedIcon fontSize="small" />}
+                  onClick={() => setEditingAdHoc(true)}
+                >
+                  Edit
+                </Button>
+              </Box>
             )}
           </Box>
 
@@ -169,8 +201,9 @@ export default function OperationInspector({
                 color={operation.destructive ? "warning" : "primary"}
                 startIcon={<PlayArrowIcon fontSize="small" />}
                 onClick={onRun}
+                disabled={!trusted}
               >
-                Run in {context.label}
+                {trusted ? `Run in ${context.label}` : "Trust Repository to Run"}
               </Button>
             )}
           </Box>
@@ -217,8 +250,52 @@ export default function OperationInspector({
         )}
 
         {operation.source === "ad-hoc" &&
-          operation.adHocKind !== "command" &&
-          operation.adHocCommand && (
+          operation.adHocCommand &&
+          (editingAdHoc ? (
+            <Paper variant="outlined" sx={{ p: 1.5 }}>
+              <TextField
+                fullWidth
+                size="small"
+                label="Operation Name"
+                value={adHocNameDraft}
+                onChange={(event) => setAdHocNameDraft(event.target.value)}
+                sx={{ mb: 1.5 }}
+              />
+              <TextField
+                fullWidth
+                multiline={operation.adHocKind !== "command"}
+                minRows={operation.adHocKind === "command" ? undefined : 4}
+                size="small"
+                label={
+                  operation.adHocKind === "command"
+                    ? "Ad Hoc Command"
+                    : operation.adHocKind === "python"
+                      ? "Python Script"
+                      : "Shell Script"
+                }
+                value={adHocCommandDraft}
+                onChange={(event) => setAdHocCommandDraft(event.target.value)}
+                slotProps={{
+                  htmlInput: {
+                    style: { fontFamily: "monospace", fontSize: 12, lineHeight: 1.5 },
+                  },
+                }}
+              />
+              <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, mt: 1 }}>
+                <Button size="small" onClick={() => setEditingAdHoc(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  disabled={!adHocNameDraft.trim() || !adHocCommandDraft.trim()}
+                  onClick={saveAdHocCommand}
+                >
+                  Save
+                </Button>
+              </Box>
+            </Paper>
+          ) : operation.adHocKind !== "command" ? (
             <Paper variant="outlined" sx={{ p: 1.5, bgcolor: "#090c10" }}>
               <Typography
                 variant="overline"
@@ -240,7 +317,7 @@ export default function OperationInspector({
                 {operation.adHocCommand}
               </Box>
             </Paper>
-          )}
+          ) : null)}
 
         <OperationArgumentForm
           operation={operation}
