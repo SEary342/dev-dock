@@ -60,6 +60,7 @@ export type PrimaryWorkspaceProps = {
   uvBinary: string
   confirmModifyingOps: boolean
   runs: TerminalRun[]
+  terminalRuns: TerminalRun[]
   activeCheckPipeline: CheckPipelineStage[]
   selectedScriptId: string
   globalSettings: import("../../types").GlobalSettings
@@ -73,6 +74,7 @@ export type PrimaryWorkspaceProps = {
   onStopRun: (runId: string) => void
   onClearRun: (runId: string) => void
   onCloseRun: (runId: string) => void
+  onCloseAllRuns: () => void
   onInspectScript: (scriptId: string) => void
   onOpenRegisterDialog: () => void
   onRemoveOperation: (operationId: string) => void

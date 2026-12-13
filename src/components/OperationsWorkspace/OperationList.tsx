@@ -79,7 +79,7 @@ export default function OperationList({
               size="small"
               variant="outlined"
               onClick={onOpenRegisterDialog}
-              sx={{ minWidth: 0, px: 1, height: 32, flexShrink: 0 }}
+              sx={{ minWidth: 0, px: 1, height: 36, flexShrink: 0 }}
               aria-label="Register script or operation"
             >
               <AddIcon fontSize="small" />

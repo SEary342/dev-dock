@@ -355,7 +355,9 @@ impl ProcessManager {
             .lock()
             .map_err(|_| "Process manager recent-run mutex poisoned")?
             .insert(request.run_id.clone(), recent_run.clone());
-        if let Err(error) = Self::persist_recent_run(app, &self.config_lock, &recent_run) {
+        if let Err(error) =
+            Self::persist_recent_run(app, &self.config_lock, &self.recent, &request.run_id)
+        {
             send_event(
                 &on_event,
                 ProcessEvent::Error {
@@ -461,16 +463,25 @@ impl ProcessManager {
     fn persist_recent_run<R: tauri::Runtime>(
         app: &tauri::AppHandle<R>,
         lock: &Arc<Mutex<()>>,
-        run: &RecentRun,
+        recent: &Arc<Mutex<HashMap<String, RecentRun>>>,
+        run_id: &str,
     ) -> Result<(), String> {
         let _guard = lock.lock().map_err(|_| "Run persistence mutex poisoned")?;
+        let run = recent
+            .lock()
+            .map_err(|_| "Process manager recent-run mutex poisoned")?
+            .get(run_id)
+            .cloned();
+        let Some(run) = run else {
+            return Ok(());
+        };
         let path = config_path(app)?;
         let mut config = load_config_from_path(&path)?;
-        config.recent_runs.retain(|existing| {
-            existing.get("runId").and_then(Value::as_str) != Some(run.run_id.as_str())
-        });
+        config
+            .recent_runs
+            .retain(|existing| existing.get("runId").and_then(Value::as_str) != Some(run_id));
         config.recent_runs.push(
-            serde_json::to_value(run)
+            serde_json::to_value(&run)
                 .map_err(|error| format!("Could not serialize run: {error}"))?,
         );
         if config.recent_runs.len() > MAX_RECENT_RUNS {
@@ -487,14 +498,8 @@ impl ProcessManager {
         recent: &Arc<Mutex<HashMap<String, RecentRun>>>,
         run_id: &str,
     ) {
-        let run = recent
-            .lock()
-            .ok()
-            .and_then(|recent| recent.get(run_id).cloned());
-        if let Some(run) = run {
-            if let Err(error) = Self::persist_recent_run(app, lock, &run) {
-                eprintln!("Could not persist run status: {error}");
-            }
+        if let Err(error) = Self::persist_recent_run(app, lock, recent, run_id) {
+            eprintln!("Could not persist run status: {error}");
         }
     }
 

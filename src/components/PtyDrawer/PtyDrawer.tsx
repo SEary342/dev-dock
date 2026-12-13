@@ -35,6 +35,7 @@ export default function PtyDrawer({
   onStopRun,
   onClearRun,
   onCloseRun,
+  onCloseAllRuns,
 }: PtyDrawerProps) {
   const [tall, setTall] = useState(false)
 
@@ -231,6 +232,18 @@ export default function PtyDrawer({
                 />
               ))}
             </Tabs>
+            <Tooltip title="Close all PTY tabs">
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label="Close all PTY tabs"
+                  disabled={runs.length === 0}
+                  onClick={onCloseAllRuns}
+                >
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
           </Box>
 
           {/* Terminal surface */}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Box } from "@mui/material"
 import {
   assignContextGroup,
@@ -8,36 +8,19 @@ import {
   discoverLocalScripts,
   discoverRepositories,
   listLibraryScripts,
-  listRecentRuns,
   loadWorkbenchConfig,
   mapDiscoveredRepositories,
   mapDiscoveredScripts,
   openRepositoryInVSCode,
   refreshRepositoryGit,
-  registerOperation,
-  removeOperation as removeOperationApi,
   renameGroup,
   saveGlobalSettings,
   setContextTrusted,
-  startRun,
-  stopRun as stopRunApi,
-  validateOperation,
 } from "./api"
 import {
-  clearRun,
-  createAdHocRun,
-  createOperationRun,
   filterContexts,
   moveContextToGroup as moveContextToGroupInList,
-  removeOperation as removeOperationInList,
-  removeRun,
-  toggleOperationHidden,
 } from "./appLogic"
-import {
-  clearTerminalOutput,
-  discardTerminalOutput,
-  emitTerminalOutput,
-} from "./terminalOutput"
 import {
   AppOverlays,
   AppSidebar,
@@ -50,14 +33,13 @@ import {
   initialDevDockCheckPipeline,
   type CheckPipelineStage,
 } from "./components/ProjectCheckPipelineDesigner"
+import { useProcessRuns } from "./hooks/useProcessRuns"
+import { useOperationActions } from "./hooks/useOperationActions"
 import type {
   ContextGroup,
   GlobalSettings,
   LibraryScript,
   Operation,
-  OperationArgValue,
-  ProcessEvent,
-  TerminalRun,
   WorkingContext,
 } from "./types"
 
@@ -130,20 +112,51 @@ function App() {
   const [selectedScriptId, setSelectedScriptId] = useState("")
   const [globalSettings, setGlobalSettings] = useState<GlobalSettings>(defaultGlobalSettings)
 
-  const [runs, setRuns] = useState<TerminalRun[]>([])
-  const [activeRunId, setActiveRunId] = useState("")
   const [ptyOpen, setPtyOpen] = useState(false)
+
+  const reportBackendError = useCallback((action: string, error: unknown) => {
+    const details = error instanceof Error ? error.message : String(error)
+    setOpenEditorError(`Could not ${action}: ${details}`)
+  }, [])
 
   const activeContext =
     contexts.find((context) => context.id === activeContextId) ?? contexts[0] ?? emptyWorkingContext
   const activeCheckPipeline = checkPipelines[activeContext.repoName] ?? []
+  const {
+    runs,
+    terminalRuns,
+    activeRunId,
+    runningCount,
+    selectRun,
+    handleRunOperation,
+    handleRunAdHoc,
+    handleStopRun,
+    handleClearRun,
+    handleCloseRun,
+    handleCloseAllRuns,
+  } = useProcessRuns({
+    activeContext,
+    autoExpandPtyOnRun: globalSettings.autoExpandPtyOnRun,
+    setPtyOpen,
+    setTrustPromptContextId,
+    reportBackendError,
+  })
+  const {
+    handleRegisterOperation,
+    handleRemoveOperation,
+    handleToggleOperationHidden,
+    handleUpdateOperation,
+  } = useOperationActions({
+    activeContextPath: activeContext.path,
+    operations,
+    setOperations,
+    reportBackendError,
+  })
 
   const filteredContexts = useMemo(
     () => filterContexts(contexts, searchValue),
     [contexts, searchValue],
   )
-
-  const runningCount = runs.filter((run) => run.status === "running").length
 
   const discoverContexts = async (contexts: WorkingContext[]) => {
     const discoveredScripts = (
@@ -201,25 +214,6 @@ function App() {
 
         setContexts(discoveredContexts)
         setActiveContextId(discoveredContexts[0]?.id ?? "")
-        const recentRuns = await listRecentRuns()
-        if (!active) return
-        setRuns(
-          recentRuns.map<TerminalRun>((run) => ({
-            id: run.runId,
-            operationId: run.operationId,
-            title: run.title,
-            contextId: run.contextId,
-            contextLabel: run.contextLabel,
-            branch: run.branch,
-            workingDir: run.workingDir,
-            command: run.command,
-            startedAt: run.startedAt,
-            status: run.status.status === "running" ? "stopped" : run.status.status,
-            duration: "persisted",
-            clearCount: 0,
-          })),
-        )
-        setActiveRunId(recentRuns[0]?.runId ?? "")
         const initialContext = discoveredContexts[0]
         setTrustPromptContextId(initialContext && !initialContext.trusted ? initialContext.id : "")
         const discoveredOperations = await discoverContexts(discoveredContexts)
@@ -237,11 +231,6 @@ function App() {
       active = false
     }
   }, [])
-
-  const reportBackendError = (action: string, error: unknown) => {
-    const details = error instanceof Error ? error.message : String(error)
-    setOpenEditorError(`Could not ${action}: ${details}`)
-  }
 
   const refreshRepositories = async () => {
     setRefreshingRepositories(true)
@@ -376,193 +365,6 @@ function App() {
       .catch((error) => reportBackendError("delete repository group", error))
   }
 
-  const handleRegisterOperation = (operation: Operation) => {
-    void validateOperation(operation, activeContext.path)
-      .then(() => registerOperation(operation))
-      .then(() => setOperations((previous) => [operation, ...previous]))
-      .catch((error) => reportBackendError("register operation", error))
-  }
-
-  const handleRemoveOperation = (operationId: string) => {
-    void removeOperationApi(operationId)
-      .then(() => setOperations((previous) => removeOperationInList(previous, operationId)))
-      .catch((error) => reportBackendError("remove operation", error))
-  }
-
-  const handleToggleOperationHidden = (operationId: string) => {
-    const operation = operations.find((item) => item.id === operationId)
-    if (!operation) return
-    const updated = toggleOperationHidden([operation], operationId)[0]
-    void registerOperation(updated)
-      .then(() => setOperations((previous) => toggleOperationHidden(previous, operationId)))
-      .catch((error) => reportBackendError("update operation", error))
-  }
-
-  const handleUpdateOperation = (operation: Operation) => {
-    void validateOperation(operation, activeContext.path)
-      .then(() => registerOperation(operation))
-      .then(() =>
-        setOperations((previous) =>
-          previous.map((existing) => (existing.id === operation.id ? operation : existing)),
-        ),
-      )
-      .catch((error) => reportBackendError("update operation", error))
-  }
-
-  const handleRunOperation = (
-    operation: Operation,
-    values: Record<string, OperationArgValue>,
-    command: string,
-  ) => {
-    if (!activeContext.trusted) {
-      setTrustPromptContextId(activeContext.id)
-      return
-    }
-
-    const newId = `run-${Date.now()}`
-    const startedAt = new Date().toISOString()
-    const newRun = createOperationRun(
-      operation,
-      activeContext,
-      command,
-      newId,
-      startedAt,
-    )
-
-    setRuns((previous) => [newRun, ...previous])
-    setActiveRunId(newId)
-    if (globalSettings.autoExpandPtyOnRun) setPtyOpen(true)
-
-    void startRun(
-      newId,
-      activeContext.id,
-      operation,
-      values,
-      operation.mode === "long-running",
-      startedAt,
-      activeContext.label,
-      activeContext.branch,
-      command,
-      (event) =>
-      handleProcessEvent(newId, event),
-    ).catch((error) => {
-      reportBackendError("start operation", error)
-      setRuns((previous) =>
-        previous.map((run) => (run.id === newId ? { ...run, status: "failed" } : run)),
-      )
-      emitTerminalOutput(newId, `\r\n! ${String(error)}`)
-    })
-  }
-
-  const handleRunAdHoc = (rawCommand: string) => {
-    if (!activeContext.trusted) {
-      setTrustPromptContextId(activeContext.id)
-      return
-    }
-
-    const newId = `run-${Date.now()}`
-    const startedAt = new Date().toISOString()
-    const operation: Operation = {
-      id: `adhoc-${newId}`,
-      name: rawCommand.split(/\s+/)[0] || "Ad hoc",
-      category: "Dev",
-      description: "Ad hoc command",
-      source: "ad-hoc",
-      adHocKind: "command",
-      adHocCommand: rawCommand,
-      ownerRepo: activeContext.repoName,
-      mode: "one-shot",
-      args: [],
-      presets: [],
-    }
-    const newRun = createAdHocRun(rawCommand, activeContext, newId, startedAt)
-    setRuns((previous) => [newRun, ...previous])
-    setActiveRunId(newId)
-    setPtyOpen(true)
-
-    void startRun(
-      newId,
-      activeContext.id,
-      operation,
-      {},
-      true,
-      startedAt,
-      activeContext.label,
-      activeContext.branch,
-      rawCommand,
-      (event) =>
-      handleProcessEvent(newId, event),
-    ).catch((error) => {
-      reportBackendError("start ad hoc command", error)
-      setRuns((previous) =>
-        previous.map((run) => (run.id === newId ? { ...run, status: "failed" } : run)),
-      )
-      emitTerminalOutput(newId, `\r\n! ${String(error)}`)
-    })
-  }
-
-  const handleProcessEvent = (runId: string, event: ProcessEvent) => {
-    if (event.kind === "output") {
-      emitTerminalOutput(runId, event.data)
-      return
-    }
-    if (event.kind === "completed") {
-      const exitCode = Number.isInteger(event.exitCode) ? event.exitCode : null
-      emitTerminalOutput(
-        runId,
-        exitCode === null
-          ? "\r\nProcess exited without a numeric status"
-          : `\r\nProcess exited with code ${exitCode}`,
-      )
-    } else if (event.kind === "stopped") {
-      emitTerminalOutput(runId, "\r\nProcess stopped")
-    } else if (event.kind === "error") {
-      emitTerminalOutput(runId, `\r\n! ${event.message}`)
-    }
-
-    setRuns((previous) =>
-      previous.map((run) => {
-        if (run.id !== runId) return run
-        switch (event.kind) {
-          case "completed":
-            return {
-              ...run,
-              status: event.exitCode === 0 ? "success" : "failed",
-              duration: "complete",
-            }
-          case "stopped":
-            return { ...run, status: "stopped" }
-          case "error":
-            return { ...run, status: "failed" }
-          case "started":
-            return run
-        }
-      }),
-    )
-  }
-
-  const handleStopRun = (runId: string) => {
-    void stopRunApi(runId).catch((error) => reportBackendError("stop process", error))
-  }
-
-  const handleClearRun = (runId: string) => {
-    clearTerminalOutput(runId)
-    setRuns((previous) => clearRun(previous, runId))
-  }
-
-  const handleCloseRun = (runId: string) => {
-    const run = runs.find((item) => item.id === runId)
-    if (run?.status === "running") {
-      void stopRunApi(runId).catch((error) => reportBackendError("stop process", error))
-    }
-    discardTerminalOutput(runId)
-    setRuns((previous) => {
-      const next = removeRun(previous, runId)
-      if (activeRunId === runId) setActiveRunId(next[0]?.id ?? "")
-      return next
-    })
-  }
-
   const registerInContext = (context: WorkingContext) => {
     setActiveContextId(context.id)
     setActiveArea("project")
@@ -644,6 +446,7 @@ function App() {
           uvBinary={globalSettings.uvBinary}
           confirmModifyingOps={globalSettings.confirmModifyingOps}
           runs={runs}
+          terminalRuns={terminalRuns}
           activeCheckPipeline={activeCheckPipeline}
           selectedScriptId={selectedScriptId}
           globalSettings={globalSettings}
@@ -653,6 +456,7 @@ function App() {
           onStopRun={handleStopRun}
           onClearRun={handleClearRun}
           onCloseRun={handleCloseRun}
+          onCloseAllRuns={handleCloseAllRuns}
           onInspectScript={(scriptId) => {
             setSelectedScriptId(scriptId)
             setActiveArea("scripts")
@@ -681,7 +485,7 @@ function App() {
             reportBackendError("open discovery folder picker", error)
           }
           onTogglePty={() => setPtyOpen((previous) => !previous)}
-          onSelectRun={setActiveRunId}
+          onSelectRun={selectRun}
           onRunAdHoc={handleRunAdHoc}
         />
       </Box>

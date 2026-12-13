@@ -17,6 +17,7 @@ export default function PrimaryWorkspace({
   uvBinary,
   confirmModifyingOps,
   runs,
+  terminalRuns,
   activeCheckPipeline,
   selectedScriptId,
   globalSettings,
@@ -26,6 +27,7 @@ export default function PrimaryWorkspace({
   onStopRun,
   onClearRun,
   onCloseRun,
+  onCloseAllRuns,
   onInspectScript,
   onOpenRegisterDialog,
   onRemoveOperation,
@@ -122,12 +124,13 @@ export default function PrimaryWorkspace({
       <PtyDrawer
         open={ptyOpen}
         onToggleOpen={onTogglePty}
-        runs={runs}
+        runs={terminalRuns}
         activeRunId={activeRunId}
         onSelectRun={onSelectRun}
         onStopRun={onStopRun}
         onClearRun={onClearRun}
         onCloseRun={onCloseRun}
+        onCloseAllRuns={onCloseAllRuns}
         activeContext={activeContext}
         onRunAdHoc={onRunAdHoc}
       />

@@ -9,6 +9,7 @@ export type PtyDrawerProps = {
   onStopRun: (runId: string) => void
   onClearRun: (runId: string) => void
   onCloseRun: (runId: string) => void
+  onCloseAllRuns: () => void
   activeContext: WorkingContext
   onRunAdHoc: (command: string) => void
 }
