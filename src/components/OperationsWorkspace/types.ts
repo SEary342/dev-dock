@@ -49,6 +49,7 @@ export type OperationArgumentFormProps = {
   operation: Operation
   values: Record<string, OperationArgValue>
   contextPath: string
+  contextId: string
   activePresetId: string
   onSetValue: (key: string, value: OperationArgValue) => void
   onApplyPreset: (presetId: string) => void

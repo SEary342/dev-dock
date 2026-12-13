@@ -323,6 +323,7 @@ export default function OperationInspector({
           operation={operation}
           values={values}
           contextPath={context.path}
+          contextId={context.id}
           activePresetId={activePresetId}
           onSetValue={onSetArgValue}
           onApplyPreset={onApplyPreset}

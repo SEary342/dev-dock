@@ -1,6 +1,7 @@
 mod config;
 mod library_scripts;
 mod operation_validation;
+mod providers;
 pub mod repositories;
 mod script_discovery;
 mod vscode;
@@ -27,6 +28,7 @@ pub fn run() {
             library_scripts::list_library_scripts,
             library_scripts::create_library_script,
             operation_validation::validate_operation,
+            providers::resolve_provider_choices,
             repositories::discover_repositories,
             repositories::refresh_repository_git,
             script_discovery::discover_local_scripts,

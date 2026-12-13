@@ -71,10 +71,10 @@ Implementation checklist for wiring the React frontend (`src/`) to the Rust / Ta
 
 ## 6. Dynamic Argument Providers
 
-- [ ] Keep provider logic isolated in a Rust provider module (separate from frontend UI controls).
-- [ ] Implement `resolve_provider_choices(provider_name, context_id)` Tauri command:
-  - [ ] `docker-images`: query `docker images --format "{{.Repository}}:{{.Tag}}"` with clean error reporting when Docker is unavailable/stopped.
-  - [ ] Extensible registry for future providers (git branches/tags, compose services, etc.).
+- [x] Keep provider logic isolated in a Rust provider module (separate from frontend UI controls).
+- [x] Implement `resolve_provider_choices(provider_name, context_id)` Tauri command:
+  - [x] `docker-images`: query `docker images --format "{{.Repository}}:{{.Tag}}"` with clean error reporting when Docker is unavailable/stopped.
+  - [x] Extensible registry for future providers (git branches/tags, compose services, etc.).
 
 ---
 
@@ -99,7 +99,8 @@ Implementation checklist for wiring the React frontend (`src/`) to the Rust / Ta
 ## 8. Frontend Integration & Security Hardening
 
 - [ ] Replace mock state in `src/workbenchData.ts` / `src/App.tsx` with Tauri `invoke` calls (`@tauri-apps/api/core`) and scoped event/channel listeners (cleaning up listeners on component unmount).
-- [ ] Integrate real `xterm.js` inside `PtyDrawer` for ANSI rendering and resize synchronization.
+- [ ] Consider `tauri-plugin-pty`
+- [ ] Integrate real `xterm.js` or `wterm` inside `PtyDrawer` for ANSI rendering and resize synchronization.
 - [ ] Support multiple simultaneous PTY runs in the UI: provide a selectable session/tab per `run_id`, keep output and status isolated when switching contexts, and expose per-run stop/clear/close controls without losing other active sessions.
 - [ ] Enforce backend validation and confirmation checks before running `destructive` / state-modifying operations.
 - [ ] Keep `src-tauri/capabilities/default.json` minimal—do not grant broad `shell` or `fs` permissions directly to the frontend webview.
@@ -110,7 +111,7 @@ Implementation checklist for wiring the React frontend (`src/`) to the Rust / Ta
 
 The current `DockerWorkspace` and `dockerMockData.ts` are deliberately UI-only mock implementations. Keep them mock-only until Engine integration is in scope; when it is, replace mock state with backend queries and actions rather than moving Docker access into React.
 
-- [ ] Add a Rust Docker service and narrow Tauri commands for connection/status, listing containers and images, container lifecycle actions, image pull/remove, Compose project actions, and container logs.
+- [ ] Add a Rust Docker service and narrow Tauri commands for connection/status, listing containers and images, container lifecycle actions, image pull/remove, Compose project actions, and container logs. Use `bollard`?
 - [ ] Model daemon/context availability and errors explicitly so the UI can distinguish connected, unavailable, loading, and failed states. Do not report a successful refresh or action when the Docker daemon is unavailable.
 - [ ] Suggested serializable API models, derived from `src/dockerMockData.ts` and `DockerWorkspace`:
   - [ ] `DockerConnectionInfo`: `available`, selected context, endpoint/socket (when safe to expose), Engine version, and a user-facing connection error.

@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   Box,
   Button,
@@ -17,7 +17,7 @@ import {
 import AutorenewIcon from "@mui/icons-material/Autorenew"
 import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined"
 import RestartAltIcon from "@mui/icons-material/RestartAlt"
-import { dynamicProviders } from "../../workbenchData"
+import { resolveProviderChoices } from "../../api"
 import type { OperationArg, OperationArgValue } from "../../types"
 import type { OperationArgumentFormProps } from "./types"
 
@@ -26,6 +26,7 @@ function ArgumentControl({
   value,
   contextPath,
   refreshingProvider,
+  providerChoices,
   onSetValue,
   onRefreshProvider,
 }: {
@@ -33,6 +34,7 @@ function ArgumentControl({
   value: OperationArgValue
   contextPath: string
   refreshingProvider: string | null
+  providerChoices: string[]
   onSetValue: (key: string, value: OperationArgValue) => void
   onRefreshProvider: (providerName: string) => void
 }) {
@@ -82,7 +84,6 @@ function ArgumentControl({
   }
 
   if (arg.type === "dynamic") {
-    const choices = (arg.providerName && dynamicProviders[arg.providerName]) || []
     const isRefreshing = refreshingProvider === arg.providerName
     return (
       <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
@@ -95,7 +96,7 @@ function ArgumentControl({
           value={String(value)}
           onChange={(event) => onSetValue(arg.key, event.target.value)}
         >
-          {choices.map((choice) => (
+          {providerChoices.map((choice) => (
             <MenuItem key={choice} value={choice} sx={{ fontFamily: "monospace", fontSize: 13 }}>
               {choice}
             </MenuItem>
@@ -172,18 +173,48 @@ export default function OperationArgumentForm({
   operation,
   values,
   contextPath,
+  contextId,
   activePresetId,
   onSetValue,
   onApplyPreset,
   onReset,
 }: OperationArgumentFormProps) {
   const [refreshingProvider, setRefreshingProvider] = useState<string | null>(null)
+  const [providerChoices, setProviderChoices] = useState<Record<string, string[]>>({})
+  const [providerError, setProviderError] = useState<string | null>(null)
 
-  const refreshDynamicChoices = (providerName: string) => {
+  useEffect(() => {
+    const providerNames = [
+      ...new Set(
+        operation.args
+          .filter((arg) => arg.type === "dynamic")
+          .map((arg) => arg.providerName)
+          .filter((providerName): providerName is string => Boolean(providerName)),
+      ),
+    ]
+
+    for (const providerName of providerNames) {
+      void resolveProviderChoices(providerName, contextId)
+        .then((choices) =>
+          setProviderChoices((previous) => ({ ...previous, [providerName]: choices })),
+        )
+        .catch((error) =>
+          setProviderError(error instanceof Error ? error.message : String(error)),
+        )
+    }
+  }, [contextId, operation.id, operation.args])
+
+  const refreshDynamicChoices = async (providerName: string) => {
     setRefreshingProvider(providerName)
-    window.setTimeout(() => {
+    setProviderError(null)
+    try {
+      const choices = await resolveProviderChoices(providerName, contextId)
+      setProviderChoices((previous) => ({ ...previous, [providerName]: choices }))
+    } catch (error) {
+      setProviderError(error instanceof Error ? error.message : String(error))
+    } finally {
       setRefreshingProvider(null)
-    }, 450)
+    }
   }
 
   if (operation.args.length === 0 && operation.presets.length === 0) return null
@@ -247,12 +278,18 @@ export default function OperationArgumentForm({
                 value={values[arg.key] ?? arg.defaultValue}
                 contextPath={contextPath}
                 refreshingProvider={refreshingProvider}
+                providerChoices={providerChoices[arg.providerName ?? ""] ?? []}
                 onSetValue={onSetValue}
                 onRefreshProvider={refreshDynamicChoices}
               />
             ))}
           </Box>
         </>
+      )}
+      {providerError && (
+        <Typography variant="caption" color="error" sx={{ display: "block", mt: 1.5 }}>
+          {providerError}
+        </Typography>
       )}
     </Paper>
   )

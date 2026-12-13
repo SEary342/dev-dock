@@ -44,6 +44,9 @@ export const createLibraryScript = (script: LibraryScript) =>
 export const validateOperation = (operation: Operation, contextPath: string) =>
   invoke<void>("validate_operation", { operation, contextPath })
 
+export const resolveProviderChoices = (providerName: string, contextId: string) =>
+  invoke<string[]>("resolve_provider_choices", { providerName, contextId })
+
 export const discoverRepositories = async (
   discoveryFolders: string[],
 ): Promise<DiscoveredRepository[]> =>
