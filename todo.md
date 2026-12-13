@@ -4,10 +4,11 @@ Implementation checklist for wiring the React frontend (`src/`) to the Rust / Ta
 
 ## Future Features
 
-- Contributer Breakdown (and commit heatmap - grab the one from knit row counter/componetize it)
+- Contributer Breakdown (and commit heatmap - grab the one from knit row counter/componetize it) Probably would need the gads project implementation
 - GitLab/Github integration
 - GitOx branch management
 - Branch creation / quick pull
+- Required environment/tools install
 
 ---
 

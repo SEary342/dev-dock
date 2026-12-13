@@ -1,17 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { Dispatch, SetStateAction } from "react"
 import { listRecentRuns, startRun, stopRun } from "../api"
-import {
-  clearRun,
-  createAdHocRun,
-  createOperationRun,
-  removeRun,
-} from "../appLogic"
-import {
-  clearTerminalOutput,
-  discardTerminalOutput,
-  emitTerminalOutput,
-} from "../terminalOutput"
+import { clearRun, createAdHocRun, createOperationRun, removeRun } from "../appLogic"
+import { clearTerminalOutput, discardTerminalOutput, emitTerminalOutput } from "../terminalOutput"
 import type {
   Operation,
   OperationArgValue,
@@ -39,10 +30,7 @@ export function useProcessRuns({
   const [terminalRuns, setTerminalRuns] = useState<TerminalRun[]>([])
   const [activeRunId, setActiveRunId] = useState("")
 
-  const runningCount = useMemo(
-    () => runs.filter((run) => run.status === "running").length,
-    [runs],
-  )
+  const runningCount = useMemo(() => runs.filter((run) => run.status === "running").length, [runs])
 
   useEffect(() => {
     let active = true
@@ -75,56 +63,49 @@ export function useProcessRuns({
     }
   }, [reportBackendError])
 
-  const handleProcessEvent = useCallback(
-    (runId: string, event: ProcessEvent) => {
-      if (event.kind === "output") {
-        emitTerminalOutput(runId, event.data)
-        return
-      }
-      if (event.kind === "completed") {
-        const exitCode = Number.isInteger(event.exitCode) ? event.exitCode : null
-        emitTerminalOutput(
-          runId,
-          exitCode === null
-            ? "\r\nProcess exited without a numeric status"
-            : `\r\nProcess exited with code ${exitCode}`,
-        )
-      } else if (event.kind === "stopped") {
-        emitTerminalOutput(runId, "\r\nProcess stopped")
-      } else if (event.kind === "error") {
-        emitTerminalOutput(runId, `\r\n! ${event.message}`)
-      }
+  const handleProcessEvent = useCallback((runId: string, event: ProcessEvent) => {
+    if (event.kind === "output") {
+      emitTerminalOutput(runId, event.data)
+      return
+    }
+    if (event.kind === "completed") {
+      const exitCode = Number.isInteger(event.exitCode) ? event.exitCode : null
+      emitTerminalOutput(
+        runId,
+        exitCode === null
+          ? "\r\nProcess exited without a numeric status"
+          : `\r\nProcess exited with code ${exitCode}`,
+      )
+    } else if (event.kind === "stopped") {
+      emitTerminalOutput(runId, "\r\nProcess stopped")
+    } else if (event.kind === "error") {
+      emitTerminalOutput(runId, `\r\n! ${event.message}`)
+    }
 
-      const updateStatus = (previous: TerminalRun[]): TerminalRun[] =>
-        previous.map<TerminalRun>((run) => {
-          if (run.id !== runId) return run
-          switch (event.kind) {
-            case "completed":
-              return {
-                ...run,
-                status: event.exitCode === 0 ? "success" : "failed",
-                duration: "complete",
-              }
-            case "stopped":
-              return { ...run, status: "stopped" }
-            case "error":
-              return { ...run, status: "failed" }
-            case "started":
-              return run
-          }
-        })
-      setRuns(updateStatus)
-      setTerminalRuns(updateStatus)
-    },
-    [],
-  )
+    const updateStatus = (previous: TerminalRun[]): TerminalRun[] =>
+      previous.map<TerminalRun>((run) => {
+        if (run.id !== runId) return run
+        switch (event.kind) {
+          case "completed":
+            return {
+              ...run,
+              status: event.exitCode === 0 ? "success" : "failed",
+              duration: "complete",
+            }
+          case "stopped":
+            return { ...run, status: "stopped" }
+          case "error":
+            return { ...run, status: "failed" }
+          case "started":
+            return run
+        }
+      })
+    setRuns(updateStatus)
+    setTerminalRuns(updateStatus)
+  }, [])
 
   const handleRunOperation = useCallback(
-    (
-      operation: Operation,
-      values: Record<string, OperationArgValue>,
-      command: string,
-    ) => {
+    (operation: Operation, values: Record<string, OperationArgValue>, command: string) => {
       if (!activeContext.trusted) {
         setTrustPromptContextId(activeContext.id)
         return
@@ -222,13 +203,7 @@ export function useProcessRuns({
         emitTerminalOutput(runId, `\r\n! ${String(error)}`)
       })
     },
-    [
-      activeContext,
-      handleProcessEvent,
-      reportBackendError,
-      setPtyOpen,
-      setTrustPromptContextId,
-    ],
+    [activeContext, handleProcessEvent, reportBackendError, setPtyOpen, setTrustPromptContextId],
   )
 
   const handleStopRun = useCallback(

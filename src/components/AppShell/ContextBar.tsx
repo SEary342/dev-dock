@@ -1,4 +1,4 @@
-import { Box, Button, Chip, Divider, Tab, Tabs, Tooltip, Typography } from "@mui/material"
+import { Box, Button, Chip, Tab, Tabs, Typography } from "@mui/material"
 import CallSplitIcon from "@mui/icons-material/CallSplit"
 import CodeIcon from "@mui/icons-material/Code"
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined"
@@ -17,7 +17,6 @@ export default function ContextBar({
   ptyOpen,
   runningCount,
   scriptLibraryPath,
-  onOpenContext,
   onProjectTabChange,
   onTogglePty,
   onSetActiveArea,
@@ -102,14 +101,6 @@ export default function ContextBar({
               flexShrink: 0,
             }}
           >
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<CodeIcon fontSize="small" />}
-              onClick={() => void onOpenContext(activeContext)}
-            >
-              Open in VS Code
-            </Button>
             <Tabs
               value={projectTab}
               onChange={(_, value: ProjectTab) => onProjectTabChange(value)}
@@ -129,18 +120,6 @@ export default function ContextBar({
                 label="Project Settings"
               />
             </Tabs>
-            <Divider orientation="vertical" flexItem sx={{ my: 1 }} />
-            <Tooltip title={ptyOpen ? "Hide PTY drawer" : "Show PTY drawer"}>
-              <Button
-                size="small"
-                variant={ptyOpen ? "contained" : "outlined"}
-                color={runningCount > 0 ? "info" : "inherit"}
-                startIcon={<TerminalOutlinedIcon fontSize="small" />}
-                onClick={onTogglePty}
-              >
-                PTY{runningCount > 0 ? ` (${runningCount})` : ""}
-              </Button>
-            </Tooltip>
           </Box>
         </>
       ) : (

@@ -5,10 +5,7 @@ import {
   removeOperation as removeOperationApi,
   validateOperation,
 } from "../api"
-import {
-  removeOperation as removeOperationInList,
-  toggleOperationHidden,
-} from "../appLogic"
+import { removeOperation as removeOperationInList, toggleOperationHidden } from "../appLogic"
 import type { Operation } from "../types"
 
 type UseOperationActionsOptions = {

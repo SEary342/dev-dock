@@ -123,7 +123,7 @@ export default function AppOverlays({
           </ListItemIcon>
           Register script in {contextMenu?.context.repoName}
         </MenuItem>
-        <Divider />
+        {groups.length > 1 && <Divider />}
         {groups
           .filter((group) => group.id !== contextMenu?.context.groupId)
           .map((group) => (

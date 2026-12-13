@@ -17,10 +17,7 @@ import {
   saveGlobalSettings,
   setContextTrusted,
 } from "./api"
-import {
-  filterContexts,
-  moveContextToGroup as moveContextToGroupInList,
-} from "./appLogic"
+import { filterContexts, moveContextToGroup as moveContextToGroupInList } from "./appLogic"
 import {
   AppOverlays,
   AppSidebar,
@@ -429,7 +426,6 @@ function App() {
           ptyOpen={ptyOpen}
           runningCount={runningCount}
           scriptLibraryPath={globalSettings.scriptLibraryPath}
-          onOpenContext={(context) => void openContextInVSCode(context)}
           onProjectTabChange={setProjectTab}
           onTogglePty={() => setPtyOpen((previous) => !previous)}
           onSetActiveArea={setActiveArea}
