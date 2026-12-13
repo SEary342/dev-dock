@@ -42,14 +42,14 @@ Implementation checklist for wiring the React frontend (`src/`) to the Rust / Ta
 
 ## 3. Auto-Discovered Project Scripts (`OperationSource = "discovered"`)
 
-- [ ] Add non-executing manifest parsers per working context (returning `DiscoveryOrigin` + task name + description/command preview):
-  - [ ] `package-json`: parse `package.json` `scripts` map
-  - [ ] `pyproject-poe`: parse `pyproject.toml` `[tool.poe.tasks]`
-  - [ ] `pyproject-taskipy`: parse `pyproject.toml` `[tool.taskipy.tasks]`
-  - [ ] `pyproject-nox`: inspect `noxfile.py` (`@nox.session` targets / `nox --list-json` when explicitly requested, or static AST/regex scan to avoid executing untrusted Python during discovery)
-  - [ ] Optional: `makefile` / `justfile` target discovery
-- [ ] Treat all discovered scripts as untrusted executable code—never execute them automatically during discovery.
-- [ ] Support optional user-level visibility preferences (e.g., hiding noisy discovered scripts or assigning presets/confirmation flags in user config without editing repo manifests).
+- [x] Add non-executing manifest parsers per working context (returning `DiscoveryOrigin` + task name + description/command preview):
+  - [x] `package-json`: parse `package.json` `scripts` map
+  - [x] `pyproject-poe`: parse `pyproject.toml` `[tool.poe.tasks]`
+  - [x] `pyproject-taskipy`: parse `pyproject.toml` `[tool.taskipy.tasks]`
+  - [x] `pyproject-nox`: inspect `noxfile.py` statically without executing it
+  - [x] `makefile` / `justfile` target discovery
+- [x] Treat all discovered scripts as untrusted executable code—never execute them automatically during discovery.
+- [x] Support user-level visibility preferences for discovered scripts through the existing operation visibility persistence.
 
 ---
 

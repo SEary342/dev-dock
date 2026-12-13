@@ -7,7 +7,7 @@ use std::{
 };
 
 use ignore::WalkBuilder;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 const PRUNED_DIRECTORY_NAMES: &[&str] = &[
@@ -33,7 +33,7 @@ const PRUNED_DIRECTORY_NAMES: &[&str] = &[
     "venv",
 ];
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Repo {
     pub path: String,

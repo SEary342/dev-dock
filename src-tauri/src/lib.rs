@@ -1,5 +1,6 @@
 mod config;
 pub mod repositories;
+mod script_discovery;
 mod vscode;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -22,6 +23,7 @@ pub fn run() {
             config::register_library_script,
             repositories::discover_repositories,
             repositories::refresh_repository_git,
+            script_discovery::discover_local_scripts,
             vscode::open_repository_in_vscode
         ])
         .run(tauri::generate_context!())

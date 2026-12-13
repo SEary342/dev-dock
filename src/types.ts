@@ -130,6 +130,16 @@ export type RepositoryGitMetadata = {
   isWorktree: boolean
 }
 
+export type DiscoveredScript = {
+  id: string
+  origin: DiscoveryOrigin
+  taskName: string
+  description: string
+  commandPreview: string
+  configFile: string
+  repository: string
+}
+
 export type WorkbenchConfig = {
   version: number
   globalSettings: GlobalSettings

@@ -1,6 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Box } from "@mui/material"
-import { invoke } from "@tauri-apps/api/core"
+import {
+  assignContextGroup,
+  createGroup,
+  deleteGroup as deleteGroupApi,
+  discoverLocalScripts,
+  discoverRepositories,
+  loadWorkbenchConfig,
+  mapDiscoveredRepositories,
+  mapDiscoveredScripts,
+  openRepositoryInVSCode,
+  refreshRepositoryGit,
+  registerLibraryScript,
+  registerOperation,
+  removeOperation as removeOperationApi,
+  renameGroup,
+  saveGlobalSettings,
+} from "./api"
 import {
   clearRun,
   completeAdHocRun,
@@ -9,7 +25,7 @@ import {
   createOperationRun,
   filterContexts,
   moveContextToGroup as moveContextToGroupInList,
-  removeOperation,
+  removeOperation as removeOperationInList,
   removeRun,
   stopRun,
   toggleOperationHidden,
@@ -28,15 +44,12 @@ import {
 } from "./components/ProjectCheckPipelineDesigner"
 import type {
   ContextGroup,
-  DiscoveredRepository,
   GlobalSettings,
   LibraryScript,
   Operation,
   OperationArgValue,
-  RepositoryGitMetadata,
   TerminalRun,
   WorkingContext,
-  WorkbenchConfig,
 } from "./types"
 
 const defaultGroups: ContextGroup[] = [
@@ -121,33 +134,30 @@ function App() {
 
   const runningCount = runs.filter((run) => run.status === "running").length
 
-  const discoverRepositories = async (
-    discoveryFolders: string[],
-    contextAssignments: Record<string, string>,
-    fallbackGroupId: string,
-  ) => {
-    const discovered = (
-      await Promise.all(
-        discoveryFolders.map((root) =>
-          invoke<DiscoveredRepository[]>("discover_repositories", { root }),
-        ),
-      )
+  const discoverContexts = async (contexts: WorkingContext[]) => {
+    const discoveredScripts = (
+      await Promise.all(contexts.map((context) => discoverLocalScripts(context)))
     ).flat()
-    const uniqueRepositories = [...new Map(discovered.map((repo) => [repo.path, repo])).values()]
+    return mapDiscoveredScripts(discoveredScripts)
+  }
 
-    return uniqueRepositories.map<WorkingContext>((repo) => ({
-      id: repo.path,
-      repoName: repo.name,
-      label: repo.name,
-      branch: repo.branch,
-      path: repo.path,
-      commonGitDir: repo.commonGitDir,
-      isWorktree: repo.isWorktree,
-      repoTypes: repo.repoTypes,
-      fileTypes: repo.fileTypes,
-      groupId: contextAssignments[repo.path] ?? fallbackGroupId,
-      tags: repo.repoTypes.map((repoType) => repoType.toLowerCase()),
-    }))
+  const mergeDiscoveredOperations = (
+    existingOperations: Operation[],
+    discoveredOperations: Operation[],
+  ) => {
+    const savedById = new Map(
+      existingOperations
+        .filter((operation) => operation.source === "discovered")
+        .map((operation) => [operation.id, operation]),
+    )
+
+    return [
+      ...existingOperations.filter((operation) => operation.source !== "discovered"),
+      ...discoveredOperations.map((operation) => ({
+        ...operation,
+        hidden: savedById.get(operation.id)?.hidden,
+      })),
+    ]
   }
 
   useEffect(() => {
@@ -155,7 +165,7 @@ function App() {
 
     const loadWorkbench = async () => {
       try {
-        const config = await invoke<WorkbenchConfig>("load_workbench_config")
+        const config = await loadWorkbenchConfig()
         if (!active) return
 
         setGlobalSettings(config.globalSettings)
@@ -166,8 +176,8 @@ function App() {
           setSelectedScriptId(config.libraryScripts[0].id)
         }
 
-        const discoveredContexts = await discoverRepositories(
-          config.globalSettings.discoveryFolders,
+        const discoveredContexts = mapDiscoveredRepositories(
+          await discoverRepositories(config.globalSettings.discoveryFolders),
           config.contextAssignments,
           config.groups[0]?.id ?? defaultGroups[0].id,
         )
@@ -175,6 +185,9 @@ function App() {
 
         setContexts(discoveredContexts)
         setActiveContextId(discoveredContexts[0]?.id ?? "")
+        const discoveredOperations = await discoverContexts(discoveredContexts)
+        if (!active) return
+        setOperations((current) => mergeDiscoveredOperations(current, discoveredOperations))
       } catch (error) {
         if (!active) return
         const details = error instanceof Error ? error.message : String(error)
@@ -199,8 +212,8 @@ function App() {
       const contextAssignments = Object.fromEntries(
         contexts.map((context) => [context.id, context.groupId]),
       )
-      const discoveredContexts = await discoverRepositories(
-        globalSettings.discoveryFolders,
+      const discoveredContexts = mapDiscoveredRepositories(
+        await discoverRepositories(globalSettings.discoveryFolders),
         contextAssignments,
         groups[0]?.id ?? defaultGroups[0].id,
       )
@@ -210,6 +223,8 @@ function App() {
           ? current
           : (discoveredContexts[0]?.id ?? ""),
       )
+      const discoveredOperations = await discoverContexts(discoveredContexts)
+      setOperations((current) => mergeDiscoveredOperations(current, discoveredOperations))
     } catch (error) {
       reportBackendError("refresh repository discovery", error)
     } finally {
@@ -219,7 +234,7 @@ function App() {
 
   const updateGlobalSettings = (settings: GlobalSettings) => {
     setGlobalSettings(settings)
-    void invoke("save_global_settings", { settings }).catch((error) =>
+    void saveGlobalSettings(settings).catch((error) =>
       reportBackendError("save global settings", error),
     )
   }
@@ -231,9 +246,7 @@ function App() {
 
     if (!selectedContext) return
 
-    void invoke<RepositoryGitMetadata>("refresh_repository_git", {
-      path: selectedContext.path,
-    })
+    void refreshRepositoryGit(selectedContext.path)
       .then((metadata) =>
         setContexts((previous) =>
           previous.map((context) =>
@@ -246,7 +259,7 @@ function App() {
 
   const openContextInVSCode = async (context: WorkingContext) => {
     try {
-      await invoke("open_repository_in_vscode", { path: context.path })
+      await openRepositoryInVSCode(context.path)
     } catch (error) {
       const details = error instanceof Error ? error.message : String(error)
       setOpenEditorError(`Could not open ${context.label} in VS Code: ${details}`)
@@ -254,7 +267,7 @@ function App() {
   }
 
   const moveContextToGroup = (contextId: string, groupId: string) => {
-    void invoke("assign_context_group", { contextId, groupId })
+    void assignContextGroup(contextId, groupId)
       .then(() => {
         setContexts((previous) => moveContextToGroupInList(previous, contextId, groupId))
         setExpandedGroups((previous) => ({ ...previous, [groupId]: true }))
@@ -280,11 +293,11 @@ function App() {
     if (!trimmed || !groupDialog) return
     try {
       if (groupDialog.mode === "create") {
-        const created = await invoke<ContextGroup>("create_group", { name: trimmed })
+        const created = await createGroup(trimmed)
         setGroups((previous) => [...previous, created])
         setExpandedGroups((previous) => ({ ...previous, [created.id]: true }))
       } else {
-        await invoke("rename_group", { groupId: groupDialog.group.id, name: trimmed })
+        await renameGroup(groupDialog.group.id, trimmed)
         setGroups((previous) =>
           previous.map((group) =>
             group.id === groupDialog.group.id ? { ...group, name: trimmed } : group,
@@ -301,7 +314,7 @@ function App() {
     if (groups.length <= 1) return
     const fallbackGroup = groups.find((group) => group.id !== groupId)
     if (!fallbackGroup) return
-    void invoke("delete_group", { groupId })
+    void deleteGroupApi(groupId)
       .then(() => {
         setContexts((previous) =>
           previous.map((context) =>
@@ -315,14 +328,14 @@ function App() {
   }
 
   const handleRegisterOperation = (operation: Operation) => {
-    void invoke("register_operation", { operation })
+    void registerOperation(operation)
       .then(() => setOperations((previous) => [operation, ...previous]))
       .catch((error) => reportBackendError("register operation", error))
   }
 
   const handleRemoveOperation = (operationId: string) => {
-    void invoke("remove_operation", { operationId })
-      .then(() => setOperations((previous) => removeOperation(previous, operationId)))
+    void removeOperationApi(operationId)
+      .then(() => setOperations((previous) => removeOperationInList(previous, operationId)))
       .catch((error) => reportBackendError("remove operation", error))
   }
 
@@ -330,7 +343,7 @@ function App() {
     const operation = operations.find((item) => item.id === operationId)
     if (!operation) return
     const updated = toggleOperationHidden([operation], operationId)[0]
-    void invoke("register_operation", { operation: updated })
+    void registerOperation(updated)
       .then(() => setOperations((previous) => toggleOperationHidden(previous, operationId)))
       .catch((error) => reportBackendError("update operation", error))
   }
@@ -496,7 +509,7 @@ function App() {
           }
           onSelectScript={setSelectedScriptId}
           onAddScript={(created) => {
-            void invoke("register_library_script", { script: created })
+            void registerLibraryScript(created)
               .then(() => setScripts((previous) => [created, ...previous]))
               .catch((error) => reportBackendError("register script", error))
           }}
