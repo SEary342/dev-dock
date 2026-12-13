@@ -8,6 +8,7 @@ import type {
   Operation,
   OperationArgValue,
   ProcessEvent,
+  RecentRun,
   RepositoryGitMetadata,
   WorkingContext,
   WorkbenchConfig,
@@ -85,12 +86,26 @@ export const startRun = (
   operation: Operation,
   values: Record<string, OperationArgValue>,
   pty: boolean,
+  startedAt: string,
+  contextLabel: string,
+  branch: string,
+  command: string,
   onEvent: (event: ProcessEvent) => void,
 ) => {
   const channel = new Channel<ProcessEvent>()
   channel.onmessage = onEvent
   return invoke<void>("start_run", {
-    request: { runId, contextId, operation, values, pty },
+    request: {
+      runId,
+      contextId,
+      operation,
+      values,
+      pty,
+      startedAt,
+      contextLabel,
+      branch,
+      command,
+    },
     onEvent: channel,
   })
 }
@@ -99,6 +114,8 @@ export const resizePty = (runId: string, cols: number, rows: number) =>
   invoke<void>("resize_pty", { runId, cols, rows })
 
 export const stopRun = (runId: string) => invoke<void>("stop_run", { runId })
+
+export const listRecentRuns = () => invoke<RecentRun[]>("list_recent_runs")
 
 export const mapDiscoveredRepositories = (
   discovered: DiscoveredRepository[],

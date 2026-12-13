@@ -8,6 +8,7 @@ import {
   discoverLocalScripts,
   discoverRepositories,
   listLibraryScripts,
+  listRecentRuns,
   loadWorkbenchConfig,
   mapDiscoveredRepositories,
   mapDiscoveredScripts,
@@ -200,6 +201,25 @@ function App() {
 
         setContexts(discoveredContexts)
         setActiveContextId(discoveredContexts[0]?.id ?? "")
+        const recentRuns = await listRecentRuns()
+        if (!active) return
+        setRuns(
+          recentRuns.map<TerminalRun>((run) => ({
+            id: run.runId,
+            operationId: run.operationId,
+            title: run.title,
+            contextId: run.contextId,
+            contextLabel: run.contextLabel,
+            branch: run.branch,
+            workingDir: run.workingDir,
+            command: run.command,
+            startedAt: run.startedAt,
+            status: run.status.status === "running" ? "stopped" : run.status.status,
+            duration: "persisted",
+            clearCount: 0,
+          })),
+        )
+        setActiveRunId(recentRuns[0]?.runId ?? "")
         const initialContext = discoveredContexts[0]
         setTrustPromptContextId(initialContext && !initialContext.trusted ? initialContext.id : "")
         const discoveredOperations = await discoverContexts(discoveredContexts)
@@ -400,12 +420,13 @@ function App() {
     }
 
     const newId = `run-${Date.now()}`
+    const startedAt = new Date().toISOString()
     const newRun = createOperationRun(
       operation,
       activeContext,
       command,
       newId,
-      new Date().toISOString(),
+      startedAt,
     )
 
     setRuns((previous) => [newRun, ...previous])
@@ -418,6 +439,10 @@ function App() {
       operation,
       values,
       operation.mode === "long-running",
+      startedAt,
+      activeContext.label,
+      activeContext.branch,
+      command,
       (event) =>
       handleProcessEvent(newId, event),
     ).catch((error) => {
@@ -436,6 +461,7 @@ function App() {
     }
 
     const newId = `run-${Date.now()}`
+    const startedAt = new Date().toISOString()
     const operation: Operation = {
       id: `adhoc-${newId}`,
       name: rawCommand.split(/\s+/)[0] || "Ad hoc",
@@ -449,12 +475,22 @@ function App() {
       args: [],
       presets: [],
     }
-    const newRun = createAdHocRun(rawCommand, activeContext, newId, new Date().toISOString())
+    const newRun = createAdHocRun(rawCommand, activeContext, newId, startedAt)
     setRuns((previous) => [newRun, ...previous])
     setActiveRunId(newId)
     setPtyOpen(true)
 
-    void startRun(newId, activeContext.id, operation, {}, true, (event) =>
+    void startRun(
+      newId,
+      activeContext.id,
+      operation,
+      {},
+      true,
+      startedAt,
+      activeContext.label,
+      activeContext.branch,
+      rawCommand,
+      (event) =>
       handleProcessEvent(newId, event),
     ).catch((error) => {
       reportBackendError("start ad hoc command", error)
@@ -471,7 +507,13 @@ function App() {
       return
     }
     if (event.kind === "completed") {
-      emitTerminalOutput(runId, `\r\nProcess exited with code ${event.exitCode}`)
+      const exitCode = Number.isInteger(event.exitCode) ? event.exitCode : null
+      emitTerminalOutput(
+        runId,
+        exitCode === null
+          ? "\r\nProcess exited without a numeric status"
+          : `\r\nProcess exited with code ${exitCode}`,
+      )
     } else if (event.kind === "stopped") {
       emitTerminalOutput(runId, "\r\nProcess stopped")
     } else if (event.kind === "error") {

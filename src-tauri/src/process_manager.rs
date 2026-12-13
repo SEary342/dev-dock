@@ -26,6 +26,7 @@ use crate::{
 
 const DEFAULT_ROWS: u16 = 24;
 const DEFAULT_COLS: u16 = 80;
+const MAX_RECENT_RUNS: usize = 100;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +38,10 @@ pub struct StartRunRequest {
     pub values: HashMap<String, Value>,
     #[serde(default)]
     pub pty: bool,
+    pub started_at: String,
+    pub context_label: String,
+    pub branch: String,
+    pub command: String,
 }
 
 enum RunningChild {
@@ -57,10 +62,17 @@ impl RunningChild {
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum ProcessEvent {
     Started,
-    Output { data: String },
-    Completed { exit_code: u32 },
+    Output {
+        data: String,
+    },
+    Completed {
+        #[serde(rename = "exitCode")]
+        exit_code: u32,
+    },
     Stopped,
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 struct ActiveRun {
@@ -70,16 +82,21 @@ struct ActiveRun {
     stopped: Arc<AtomicBool>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", tag = "status")]
 enum RunStatus {
     Running,
-    Success { exit_code: u32 },
-    Failed { message: String },
+    Success {
+        #[serde(rename = "exitCode")]
+        exit_code: u32,
+    },
+    Failed {
+        message: String,
+    },
     Stopped,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentRun {
     run_id: String,
@@ -87,12 +104,19 @@ pub struct RecentRun {
     operation_id: String,
     pid: Option<u32>,
     status: RunStatus,
+    started_at: String,
+    title: String,
+    context_label: String,
+    branch: String,
+    working_dir: String,
+    command: String,
 }
 
 #[derive(Default)]
 pub struct ProcessManager {
     runs: Arc<Mutex<HashMap<String, ActiveRun>>>,
     recent: Arc<Mutex<HashMap<String, RecentRun>>>,
+    config_lock: Arc<Mutex<()>>,
 }
 
 struct CommandPlan {
@@ -145,15 +169,37 @@ pub fn stop_run(manager: State<'_, ProcessManager>, run_id: String) -> Result<()
 }
 
 #[tauri::command]
-pub fn list_recent_runs(manager: State<'_, ProcessManager>) -> Result<Vec<RecentRun>, String> {
-    let mut runs = manager
+pub fn list_recent_runs<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    manager: State<'_, ProcessManager>,
+) -> Result<Vec<RecentRun>, String> {
+    let mut runs = {
+        let _guard = manager
+            .config_lock
+            .lock()
+            .map_err(|_| "Run persistence mutex poisoned")?;
+        let config = load_config_from_path(&config_path(&app)?)?;
+        config
+            .recent_runs
+            .into_iter()
+            .map(|run| {
+                let run: RecentRun = serde_json::from_value(run)
+                    .map_err(|error| format!("Could not deserialize recent run: {error}"))?;
+                Ok((run.run_id.clone(), run))
+            })
+            .collect::<Result<HashMap<String, RecentRun>, String>>()?
+    };
+    for run in manager
         .recent
         .lock()
         .map_err(|_| "Process manager recent-run mutex poisoned")?
         .values()
-        .cloned()
-        .collect::<Vec<_>>();
-    runs.sort_by(|left, right| left.run_id.cmp(&right.run_id));
+    {
+        runs.insert(run.run_id.clone(), run.clone());
+    }
+
+    let mut runs = runs.into_values().collect::<Vec<_>>();
+    runs.sort_by(|left, right| right.started_at.cmp(&left.started_at));
     Ok(runs)
 }
 
@@ -286,19 +332,37 @@ impl ProcessManager {
             .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_string();
+        let title = request
+            .operation
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("Operation")
+            .to_string();
+        let recent_run = RecentRun {
+            run_id: request.run_id.clone(),
+            context_id: request.context_id.clone(),
+            operation_id,
+            pid: process_group_leader,
+            status: RunStatus::Running,
+            started_at: request.started_at.clone(),
+            title,
+            context_label: request.context_label.clone(),
+            branch: request.branch.clone(),
+            working_dir: request.context_id.clone(),
+            command: request.command.clone(),
+        };
         self.recent
             .lock()
             .map_err(|_| "Process manager recent-run mutex poisoned")?
-            .insert(
-                request.run_id.clone(),
-                RecentRun {
-                    run_id: request.run_id.clone(),
-                    context_id: request.context_id.clone(),
-                    operation_id,
-                    pid: process_group_leader,
-                    status: RunStatus::Running,
+            .insert(request.run_id.clone(), recent_run.clone());
+        if let Err(error) = Self::persist_recent_run(app, &self.config_lock, &recent_run) {
+            send_event(
+                &on_event,
+                ProcessEvent::Error {
+                    message: format!("Could not persist run: {error}"),
                 },
             );
+        }
 
         self.runs
             .lock()
@@ -317,6 +381,8 @@ impl ProcessManager {
 
         let runs = Arc::clone(&self.runs);
         let recent = Arc::clone(&self.recent);
+        let config_lock = Arc::clone(&self.config_lock);
+        let app = app.clone();
         let run_id = request.run_id;
         thread::spawn(move || {
             let mut child = child;
@@ -337,12 +403,13 @@ impl ProcessManager {
             let stopped_now = stopped.load(Ordering::SeqCst);
             if stopped_now {
                 send_event(&on_event, ProcessEvent::Stopped);
-                update_recent_status(&recent, &run_id, RunStatus::Stopped);
+                Self::update_recent_status(&recent, &run_id, RunStatus::Stopped);
+                Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
             } else {
                 match status {
                     Ok(status) => {
                         let exit_code = status.exit_code();
-                        update_recent_status(
+                        Self::update_recent_status(
                             &recent,
                             &run_id,
                             if exit_code == 0 {
@@ -353,30 +420,20 @@ impl ProcessManager {
                                 }
                             },
                         );
+                        Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
                         send_event(&on_event, ProcessEvent::Completed { exit_code });
                     }
                     Err(error) => {
                         let message = format!("Could not wait for process: {error}");
-                        update_recent_status(
+                        Self::update_recent_status(
                             &recent,
                             &run_id,
                             RunStatus::Failed {
                                 message: message.clone(),
                             },
                         );
+                        Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
                         send_event(&on_event, ProcessEvent::Error { message });
-                    }
-                }
-            }
-
-            fn update_recent_status(
-                recent: &Arc<Mutex<HashMap<String, RecentRun>>>,
-                run_id: &str,
-                status: RunStatus,
-            ) {
-                if let Ok(mut recent) = recent.lock() {
-                    if let Some(run) = recent.get_mut(run_id) {
-                        run.status = status;
                     }
                 }
             }
@@ -387,6 +444,58 @@ impl ProcessManager {
         });
 
         Ok(())
+    }
+
+    fn update_recent_status(
+        recent: &Arc<Mutex<HashMap<String, RecentRun>>>,
+        run_id: &str,
+        status: RunStatus,
+    ) {
+        if let Ok(mut recent) = recent.lock() {
+            if let Some(run) = recent.get_mut(run_id) {
+                run.status = status;
+            }
+        }
+    }
+
+    fn persist_recent_run<R: tauri::Runtime>(
+        app: &tauri::AppHandle<R>,
+        lock: &Arc<Mutex<()>>,
+        run: &RecentRun,
+    ) -> Result<(), String> {
+        let _guard = lock.lock().map_err(|_| "Run persistence mutex poisoned")?;
+        let path = config_path(app)?;
+        let mut config = load_config_from_path(&path)?;
+        config.recent_runs.retain(|existing| {
+            existing.get("runId").and_then(Value::as_str) != Some(run.run_id.as_str())
+        });
+        config.recent_runs.push(
+            serde_json::to_value(run)
+                .map_err(|error| format!("Could not serialize run: {error}"))?,
+        );
+        if config.recent_runs.len() > MAX_RECENT_RUNS {
+            config
+                .recent_runs
+                .drain(..config.recent_runs.len() - MAX_RECENT_RUNS);
+        }
+        crate::config::save_config_to_path(&path, &config)
+    }
+
+    fn persist_recent_status<R: tauri::Runtime>(
+        app: &tauri::AppHandle<R>,
+        lock: &Arc<Mutex<()>>,
+        recent: &Arc<Mutex<HashMap<String, RecentRun>>>,
+        run_id: &str,
+    ) {
+        let run = recent
+            .lock()
+            .ok()
+            .and_then(|recent| recent.get(run_id).cloned());
+        if let Some(run) = run {
+            if let Err(error) = Self::persist_recent_run(app, lock, &run) {
+                eprintln!("Could not persist run status: {error}");
+            }
+        }
     }
 
     fn stop(&self, run_id: &str) -> Result<(), String> {
@@ -878,5 +987,39 @@ mod tests {
         assert_eq!(plan.executable, PathBuf::from("printf"));
         assert_eq!(plan.args, vec!["%s", "hello world"]);
         assert!(plan.stdin.is_none());
+    }
+
+    #[test]
+    fn completed_event_serializes_a_numeric_exit_code() {
+        let event = serde_json::to_value(ProcessEvent::Completed { exit_code: 0 }).unwrap();
+
+        assert_eq!(event["kind"], "completed");
+        assert_eq!(event["exitCode"], 0);
+        assert!(event.get("exit_code").is_none());
+    }
+
+    #[test]
+    fn recent_run_round_trips_with_tagged_status() {
+        let run = RecentRun {
+            run_id: "run-1".to_string(),
+            context_id: "/repo".to_string(),
+            operation_id: "test".to_string(),
+            pid: Some(42),
+            status: RunStatus::Success { exit_code: 0 },
+            started_at: "2025-01-01T00:00:00Z".to_string(),
+            title: "Test".to_string(),
+            context_label: "repo".to_string(),
+            branch: "main".to_string(),
+            working_dir: "/repo".to_string(),
+            command: "npm test".to_string(),
+        };
+
+        let value = serde_json::to_value(&run).unwrap();
+        let restored: RecentRun = serde_json::from_value(value.clone()).unwrap();
+
+        assert_eq!(value["runId"], "run-1");
+        assert_eq!(value["status"]["status"], "success");
+        assert_eq!(value["status"]["exitCode"], 0);
+        assert_eq!(restored.run_id, run.run_id);
     }
 }

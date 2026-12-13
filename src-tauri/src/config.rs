@@ -70,6 +70,8 @@ pub struct WorkbenchConfig {
     pub operation_presets: Vec<Value>,
     pub context_env_overrides: Vec<ContextEnvironmentOverrides>,
     pub library_scripts: Vec<Value>,
+    #[serde(default)]
+    pub recent_runs: Vec<Value>,
     #[serde(flatten)]
     pub unknown: Map<String, Value>,
 }
@@ -97,6 +99,7 @@ impl Default for WorkbenchConfig {
             operation_presets: Vec::new(),
             context_env_overrides: Vec::new(),
             library_scripts: Vec::new(),
+            recent_runs: Vec::new(),
             unknown: Map::new(),
         }
     }
@@ -504,6 +507,26 @@ mod tests {
         fs::write(&path, "{invalid").unwrap();
 
         assert!(load_config_from_path(&path).is_err());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn round_trips_recent_runs() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        let mut config = WorkbenchConfig::default();
+        config.recent_runs.push(serde_json::json!({
+            "runId": "run-1",
+            "status": {"status": "success", "exitCode": 0}
+        }));
+
+        save_config_to_path(&path, &config).unwrap();
+        let loaded = load_config_from_path(&path).unwrap();
+
+        assert_eq!(loaded.recent_runs[0]["runId"], "run-1");
+        assert_eq!(loaded.recent_runs[0]["status"]["exitCode"], 0);
 
         fs::remove_dir_all(directory).unwrap();
     }

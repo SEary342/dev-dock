@@ -268,16 +268,16 @@ export default function AppSidebar({
 
       <Box sx={{ p: 1, borderBottom: 1, borderColor: "divider", flexShrink: 0 }}>
         {open ? (
-          <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
+          <Box sx={{ display: "flex", alignItems: "center" }}>
             <TextField
               fullWidth
               size="small"
               inputRef={searchInputRef}
-              placeholder="Filter repos & worktrees..."
+              placeholder="Filter repos..."
               value={searchValue}
               onChange={(event) => onSearchChange(event.target.value)}
               slotProps={{
-                htmlInput: { "aria-label": "Filter repositories and worktrees" },
+                htmlInput: { "aria-label": "Filter repositories" },
                 input: {
                   startAdornment: (
                     <InputAdornment position="start">
@@ -299,23 +299,6 @@ export default function AppSidebar({
                 },
               }}
             />
-            <Tooltip title="New custom group">
-              <IconButton
-                size="small"
-                aria-label="Create custom group"
-                onClick={onCreateGroup}
-                sx={{
-                  border: 1,
-                  borderColor: "divider",
-                  borderRadius: 1,
-                  width: 30,
-                  height: 30,
-                  flexShrink: 0,
-                }}
-              >
-                <CreateNewFolderOutlinedIcon sx={{ fontSize: 16 }} />
-              </IconButton>
-            </Tooltip>
           </Box>
         ) : (
           <Tooltip title="Filter repositories" placement="right">
@@ -333,6 +316,35 @@ export default function AppSidebar({
           </Tooltip>
         )}
       </Box>
+
+      {open && (
+        <Box
+          sx={{
+            minHeight: 36,
+            px: 1,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            borderBottom: 1,
+            borderColor: "divider",
+            flexShrink: 0,
+          }}
+        >
+          <Typography variant="overline" color="text.secondary">
+            Groups
+          </Typography>
+          <Tooltip title="New group">
+            <IconButton
+              size="small"
+              aria-label="Create group"
+              onClick={onCreateGroup}
+              sx={{ width: 28, height: 28 }}
+            >
+              <CreateNewFolderOutlinedIcon sx={{ fontSize: 17 }} />
+            </IconButton>
+          </Tooltip>
+        </Box>
+      )}
 
       <Box
         sx={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", px: 0.75, py: 0.75 }}

@@ -114,6 +114,26 @@ export type ProcessEvent =
   | { kind: "stopped" }
   | { kind: "error"; message: string }
 
+type RecentRunStatus =
+  | { status: "running" }
+  | { status: "success"; exitCode: number }
+  | { status: "failed"; message: string }
+  | { status: "stopped" }
+
+export type RecentRun = {
+  runId: string
+  contextId: string
+  operationId: string
+  pid?: number
+  status: RecentRunStatus
+  startedAt: string
+  title: string
+  contextLabel: string
+  branch: string
+  workingDir: string
+  command: string
+}
+
 export type GlobalSettings = {
   discoveryFolders: string[]
   scriptLibraryPath: string
