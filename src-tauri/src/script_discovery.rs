@@ -300,17 +300,7 @@ fn discover_make_scripts(repo_path: &Path, repo_name: &str) -> Result<Vec<Script
 }
 
 fn parse_make_targets(contents: &str) -> Vec<String> {
-    contents
-        .lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            if line.starts_with(['#', '\t', '.']) || line.contains('=') {
-                return None;
-            }
-            let target = line.split(':').next()?.trim().split_whitespace().next()?;
-            (!target.is_empty() && !target.contains(' ')).then(|| target.to_string())
-        })
-        .collect()
+    parse_targets(contents, TargetSyntax::Make)
 }
 
 fn discover_just_scripts(repo_path: &Path, repo_name: &str) -> Result<Vec<Script>, String> {
@@ -346,23 +336,49 @@ fn discover_just_scripts(repo_path: &Path, repo_name: &str) -> Result<Vec<Script
 }
 
 fn parse_just_targets(contents: &str) -> Vec<String> {
+    parse_targets(contents, TargetSyntax::Just)
+}
+
+#[derive(Clone, Copy)]
+enum TargetSyntax {
+    Make,
+    Just,
+}
+
+fn parse_targets(contents: &str, syntax: TargetSyntax) -> Vec<String> {
     contents
         .lines()
         .filter_map(|line| {
-            if line.starts_with([' ', '\t']) {
+            if line.starts_with('\t')
+                || matches!(syntax, TargetSyntax::Just) && line.starts_with(' ')
+            {
                 return None;
             }
             let line = line.trim();
-            if line.is_empty() || line.starts_with(['#', '@']) || line.contains('=') {
+            if line.is_empty()
+                || line.starts_with('#')
+                || line.contains('=')
+                || matches!(
+                    (syntax, line.chars().next()),
+                    (TargetSyntax::Make, Some('.')) | (TargetSyntax::Just, Some('@'))
+                )
+            {
                 return None;
             }
             let target = line.split(':').next()?.trim().split_whitespace().next()?;
-            let target = target.split('(').next()?.trim();
-            (!target.is_empty()
-                && target.chars().all(|character| {
-                    character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
-                }))
-            .then(|| target.to_string())
+            let target = match syntax {
+                TargetSyntax::Make => target,
+                TargetSyntax::Just => target.split('(').next()?.trim(),
+            };
+            if target.is_empty()
+                || matches!(syntax, TargetSyntax::Just)
+                    && !target.chars().all(|character| {
+                        character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
+                    })
+            {
+                return None;
+            }
+            Some(target.to_string())
         })
         .collect()
 }
@@ -565,6 +581,22 @@ NoxKitEngine(project).register_sessions()
         );
 
         fs::remove_dir_all(repo.path).unwrap();
+    }
+
+    #[test]
+    fn parses_make_and_just_targets_with_shared_line_filtering() {
+        assert_eq!(
+            parse_make_targets(
+                "# comment\n.PHONY: build\nVERSION=1\nbuild:\n\tcargo build\ntest: build\n\tcargo test\n"
+            ),
+            vec!["build", "test"]
+        );
+        assert_eq!(
+            parse_just_targets(
+                "# comment\n@import 'tasks.just'\nbuild:\n    cargo build\nrelease target:\n    echo {{target}}\nwith-args(name):\n    echo {{name}}\ninvalid.name:\n    echo invalid\n"
+            ),
+            vec!["build", "release", "with-args"]
+        );
     }
 
     #[test]
