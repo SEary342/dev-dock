@@ -43,6 +43,12 @@ export type OperationListProps = {
   onSelectOperation: (operationId: string) => void
   onQuickRun: (operation: Operation) => void
   onOpenRegisterDialog: () => void
+  categoryOptions: string[]
+  selectedCategory: string | null
+  onSelectCategory: (category: string | null) => void
+  sourceOptions: string[]
+  selectedSource: string | null
+  onSelectSource: (source: string | null) => void
 }
 
 export type OperationArgumentFormProps = {

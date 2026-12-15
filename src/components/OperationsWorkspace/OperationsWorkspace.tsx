@@ -44,11 +44,31 @@ export default function OperationsWorkspace({
   >({})
   const [activePresetByOp, setActivePresetByOp] = useState<Record<string, string>>({})
   const [confirmOp, setConfirmOp] = useState<Operation | null>(null)
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
+  const [selectedSource, setSelectedSource] = useState<string | null>(null)
 
   const repoOperations = useMemo(
     () => operations.filter((op) => !op.ownerRepo || op.ownerRepo === context.repoName),
     [context.repoName, operations],
   )
+
+  const categoryOptions = useMemo(() => {
+    const values = new Set<string>()
+    for (const op of repoOperations) {
+      const category = op.category?.trim()
+      if (category) values.add(category)
+    }
+    return Array.from(values).sort((a, b) => a.localeCompare(b))
+  }, [repoOperations])
+
+  const sourceOptions = useMemo(() => {
+    const values = new Set<string>()
+    for (const op of repoOperations) {
+      const source = getSourceBadgeText(op)?.trim()
+      if (source) values.add(source)
+    }
+    return Array.from(values).sort((a, b) => a.localeCompare(b))
+  }, [repoOperations])
 
   const hiddenCount = useMemo(
     () => repoOperations.filter((op) => op.hidden).length,
@@ -61,15 +81,30 @@ export default function OperationsWorkspace({
     const query = opQuery.trim().toLowerCase()
     return repoOperations.filter((op) => {
       if (!showHidden && op.hidden) return false
+
+      const category = (op.category ?? "").trim()
+      const source = (getSourceBadgeText(op) ?? "").trim()
+
+      if (selectedCategory && category.toLowerCase() !== selectedCategory.toLowerCase()) {
+        return false
+      }
+      if (selectedSource && source.toLowerCase() !== selectedSource.toLowerCase()) {
+        return false
+      }
+
       if (!query) return true
+
+      const name = (op.name ?? "").toLowerCase()
+      const description = (op.description ?? "").toLowerCase()
+
       return (
-        op.name.toLowerCase().includes(query) ||
-        op.category.toLowerCase().includes(query) ||
-        getSourceBadgeText(op).toLowerCase().includes(query) ||
-        op.description.toLowerCase().includes(query)
+        name.includes(query) ||
+        category.toLowerCase().includes(query) ||
+        source.toLowerCase().includes(query) ||
+        description.includes(query)
       )
     })
-  }, [opQuery, repoOperations, showHidden])
+  }, [opQuery, repoOperations, selectedCategory, selectedSource, showHidden])
 
   const selectedOp = filteredOps.find((op) => op.id === selectedOpId) ?? filteredOps[0] ?? null
   const selectedLastRun = selectedOp ? lastRunByOperation.get(selectedOp.id) : undefined
@@ -169,6 +204,12 @@ export default function OperationsWorkspace({
         onQuickRun={triggerRun}
         trusted={trusted}
         onOpenRegisterDialog={onOpenRegisterDialog}
+        categoryOptions={categoryOptions}
+        selectedCategory={selectedCategory}
+        onSelectCategory={setSelectedCategory}
+        sourceOptions={sourceOptions}
+        selectedSource={selectedSource}
+        onSelectSource={setSelectedSource}
       />
 
       {selectedOp ? (
