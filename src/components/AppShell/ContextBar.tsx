@@ -1,10 +1,9 @@
-import { Box, Button, Chip, Tab, Tabs, Typography } from "@mui/material"
+import { Box, Button, Chip, Stack, Tab, Tabs, Typography } from "@mui/material"
 import CallSplitIcon from "@mui/icons-material/CallSplit"
 import CodeIcon from "@mui/icons-material/Code"
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined"
 import PlayCircleOutlinedIcon from "@mui/icons-material/PlayCircleOutlined"
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined"
-import TerminalOutlinedIcon from "@mui/icons-material/TerminalOutlined"
 import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined"
 import ViewInArIcon from "@mui/icons-material/ViewInAr"
 import RepositoryTypeChips from "../RepositoryTypeChips"
@@ -14,11 +13,8 @@ export default function ContextBar({
   activeArea,
   activeContext,
   projectTab,
-  ptyOpen,
-  runningCount,
   scriptLibraryPath,
   onProjectTabChange,
-  onTogglePty,
   onSetActiveArea,
 }: ContextBarProps) {
   return (
@@ -153,20 +149,11 @@ export default function ContextBar({
             </Typography>
           </Box>
 
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
             <Button size="small" variant="outlined" onClick={() => onSetActiveArea("project")}>
               Back to {activeContext.label}
             </Button>
-            <Button
-              size="small"
-              variant={ptyOpen ? "contained" : "outlined"}
-              color={runningCount > 0 ? "info" : "inherit"}
-              startIcon={<TerminalOutlinedIcon fontSize="small" />}
-              onClick={onTogglePty}
-            >
-              PTY{runningCount > 0 ? ` (${runningCount})` : ""}
-            </Button>
-          </Box>
+          </Stack>
         </>
       )}
     </Box>

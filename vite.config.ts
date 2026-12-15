@@ -10,6 +10,12 @@ export default defineConfig(() => ({
   fmt: {
     semi: false,
   },
+  lint: {
+    options: {
+      typeAware: true,
+      typeCheck: true,
+    },
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

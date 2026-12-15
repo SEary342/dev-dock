@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import type { Dispatch, SetStateAction } from "react"
 import { listRecentRuns, startRun, stopRun } from "../api"
 import { clearRun, createAdHocRun, createOperationRun, removeRun } from "../appLogic"
@@ -29,8 +29,6 @@ export function useProcessRuns({
   const [runs, setRuns] = useState<TerminalRun[]>([])
   const [terminalRuns, setTerminalRuns] = useState<TerminalRun[]>([])
   const [activeRunId, setActiveRunId] = useState("")
-
-  const runningCount = useMemo(() => runs.filter((run) => run.status === "running").length, [runs])
 
   useEffect(() => {
     let active = true
@@ -245,7 +243,6 @@ export function useProcessRuns({
     runs,
     terminalRuns,
     activeRunId,
-    runningCount,
     selectRun: setActiveRunId,
     handleRunOperation,
     handleRunAdHoc,
