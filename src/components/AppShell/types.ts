@@ -40,11 +40,8 @@ export type ContextBarProps = {
   activeArea: ActiveArea
   activeContext: WorkingContext
   projectTab: ProjectTab
-  ptyOpen: boolean
-  runningCount: number
   scriptLibraryPath: string
   onProjectTabChange: (tab: ProjectTab) => void
-  onTogglePty: () => void
   onSetActiveArea: (area: ActiveArea) => void
 }
 

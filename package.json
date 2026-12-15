@@ -8,7 +8,9 @@
     "build": "tsc && vp build",
     "preview": "vp preview",
     "test": "vp test",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "check": "vp test",
+    "tsc": "tsc --noEmit"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

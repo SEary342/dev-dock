@@ -153,7 +153,7 @@ export default function AppSidebar({
                   aria-label={`Open ${context.label} in VS Code`}
                   onClick={(event) => {
                     event.stopPropagation()
-                    void onOpenContext(context)
+                    onOpenContext(context)
                   }}
                   sx={{ p: 0.25, width: 24, height: 24 }}
                 >

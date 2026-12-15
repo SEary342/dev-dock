@@ -123,7 +123,6 @@ function App() {
     runs,
     terminalRuns,
     activeRunId,
-    runningCount,
     selectRun,
     handleRunOperation,
     handleRunAdHoc,
@@ -423,11 +422,8 @@ function App() {
           activeArea={activeArea}
           activeContext={activeContext}
           projectTab={projectTab}
-          ptyOpen={ptyOpen}
-          runningCount={runningCount}
           scriptLibraryPath={globalSettings.scriptLibraryPath}
           onProjectTabChange={setProjectTab}
-          onTogglePty={() => setPtyOpen((previous) => !previous)}
           onSetActiveArea={setActiveArea}
         />
 
