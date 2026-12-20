@@ -8,6 +8,7 @@ import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined"
 import ViewInArIcon from "@mui/icons-material/ViewInAr"
 import RepositoryTypeChips from "../RepositoryTypeChips"
 import type { ContextBarProps, ProjectTab } from "./types"
+import OpenInDirButton from "./OpenInDirButton"
 
 export default function ContextBar({
   activeArea,
@@ -147,6 +148,7 @@ export default function ContextBar({
                   ? "Local containers, Compose projects & images"
                   : "User-level configuration & global scripts"}
             </Typography>
+            {activeArea === "scripts" && <OpenInDirButton onClick={() => {}} />}
           </Box>
 
           <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>

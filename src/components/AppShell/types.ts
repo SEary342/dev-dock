@@ -88,3 +88,7 @@ export type PrimaryWorkspaceProps = {
   onSelectRun: (runId: string) => void
   onRunAdHoc: (command: string) => void
 }
+
+export type OpenInDirButtonProps = {
+  onClick: () => void
+}
