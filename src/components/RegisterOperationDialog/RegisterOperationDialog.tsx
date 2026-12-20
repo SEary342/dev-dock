@@ -132,7 +132,15 @@ export default function RegisterOperationDialog({
   }
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
+    <Dialog
+      open={open}
+      onClose={(_event, reason) => {
+        if (reason === "backdropClick") return
+        handleClose()
+      }}
+      maxWidth="sm"
+      fullWidth
+    >
       <Box component="form" onSubmit={handleSubmit}>
         <DialogTitle sx={{ pb: 1 }}>
           Register Script / Operation
