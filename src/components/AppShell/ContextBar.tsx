@@ -35,11 +35,11 @@ export default function ContextBar({
     >
       {activeArea === "project" ? (
         <>
-          <Box
+          <Stack
+            direction="row"
+            spacing={1}
             sx={{
-              display: "flex",
               alignItems: "center",
-              gap: 1,
               minWidth: 0,
               flex: "1 1 auto",
             }}
@@ -63,38 +63,25 @@ export default function ContextBar({
                 "& .MuiChip-label": { overflow: "hidden", textOverflow: "ellipsis" },
               }}
             />
-            <Box
+            <Stack
+              direction="row"
+              spacing={0.5}
               sx={{
-                display: "flex",
                 alignItems: "center",
-                gap: 0.5,
                 flexShrink: 0,
               }}
             >
               <RepositoryTypeChips types={activeContext.repoTypes} />
-            </Box>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              noWrap
-              sx={{
-                maxWidth: 220,
-                minWidth: 0,
-                flexShrink: 1,
-                fontFamily: "monospace",
-                display: { xs: "none", xl: "block" },
-              }}
-            >
-              {activeContext.path}
-            </Typography>
-          </Box>
+            </Stack>
+            <OpenInDirButton targetPath={activeContext.path} dense />
+          </Stack>
 
-          <Box
+          <Stack
+            direction="row"
+            spacing={1}
             sx={{
-              display: "flex",
               alignItems: "center",
               justifyContent: "flex-end",
-              gap: 1,
               flexShrink: 0,
             }}
           >
@@ -117,11 +104,11 @@ export default function ContextBar({
                 label="Project Settings"
               />
             </Tabs>
-          </Box>
+          </Stack>
         </>
       ) : (
         <>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center", minWidth: 0 }}>
             {activeArea === "scripts" ? (
               <CodeIcon fontSize="small" color="info" />
             ) : activeArea === "docker" ? (
@@ -148,8 +135,8 @@ export default function ContextBar({
                   ? "Local containers, Compose projects & images"
                   : "User-level configuration & global scripts"}
             </Typography>
-            {activeArea === "scripts" && <OpenInDirButton onClick={() => {}} />}
-          </Box>
+            {activeArea === "scripts" && <OpenInDirButton targetPath={scriptLibraryPath} />}
+          </Stack>
 
           <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
             <Button size="small" variant="outlined" onClick={() => onSetActiveArea("project")}>

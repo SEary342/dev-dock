@@ -1,4 +1,5 @@
 mod config;
+mod file_utility;
 mod library_scripts;
 mod operation_validation;
 mod process_manager;
@@ -12,6 +13,7 @@ use tauri::Manager;
 
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .manage(process_manager::ProcessManager::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -38,7 +40,8 @@ pub fn run() {
             repositories::discover_repositories,
             repositories::refresh_repository_git,
             script_discovery::discover_local_scripts,
-            vscode::open_repository_in_vscode
+            vscode::open_repository_in_vscode,
+            file_utility::reveal_in_file_manager,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

@@ -90,5 +90,8 @@ export type PrimaryWorkspaceProps = {
 }
 
 export type OpenInDirButtonProps = {
-  onClick: () => void
+  targetPath: string
+  dense?: boolean
+  createIfMissing?: boolean
+  onError?: (message: string) => void
 }
