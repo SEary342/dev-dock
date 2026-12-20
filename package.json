@@ -39,8 +39,20 @@
   "overrides": {
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001"
   },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": "12.2.3",
+      "onFail": "download"
+    },
+    "runtime": {
+      "name": "node",
+      "version": "26.15.1",
+      "onFail": "download"
+    }
+  },
   "volta": {
-    "node": "26.15.0"
+    "node": "26.15.1"
   },
   "allowScripts": {
     "fsevents@2.3.3": true
