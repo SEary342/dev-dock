@@ -1,22 +1,9 @@
 import FolderOpenIcon from "@mui/icons-material/FolderOpen"
 import { Button, Tooltip } from "@mui/material"
-import { invoke } from "@tauri-apps/api/core"
 import { useMemo } from "react"
+import { revealInFileManager } from "../../api"
 import { OpenInDirButtonProps } from "./types"
-import { getDesktopOS } from "./utils"
-
-export function getLabel(os: ReturnType<typeof getDesktopOS>): string {
-  switch (os) {
-    case "macOS":
-      return "Reveal in Finder"
-    case "Windows":
-      return "Open Folder"
-    case "Linux":
-    case "Unknown":
-    default:
-      return "Open Directory"
-  }
-}
+import { getDesktopOS, getOpenInDirLabel } from "./utils"
 
 export default function OpenInDirButton({
   targetPath,
@@ -27,14 +14,11 @@ export default function OpenInDirButton({
   createIfMissing?: boolean
   onError?: (message: string) => void
 }) {
-  const openDirLabel = useMemo(() => getLabel(getDesktopOS()), [])
+  const openDirLabel = useMemo(() => getOpenInDirLabel(getDesktopOS()), [])
 
   const handleReveal = async () => {
     try {
-      await invoke("reveal_in_file_manager", {
-        path: targetPath,
-        createIfMissing,
-      })
+      await revealInFileManager(targetPath, createIfMissing)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       onError?.(message)

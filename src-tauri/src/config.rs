@@ -81,18 +81,7 @@ impl Default for WorkbenchConfig {
         Self {
             version: CONFIG_VERSION,
             global_settings: GlobalSettings::default(),
-            groups: vec![
-                ContextGroup {
-                    id: "pinned".to_string(),
-                    name: "Pinned".to_string(),
-                    unknown: Map::new(),
-                },
-                ContextGroup {
-                    id: "workspace".to_string(),
-                    name: "Workspace".to_string(),
-                    unknown: Map::new(),
-                },
-            ],
+            groups: Vec::new(),
             context_assignments: HashMap::new(),
             trusted_context_ids: Vec::new(),
             operations: Vec::new(),
@@ -176,21 +165,7 @@ pub fn delete_group<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     group_id: String,
 ) -> Result<WorkbenchConfig, String> {
-    let path = config_path(&app)?;
-    let mut config = load_config_from_path(&path)?;
-    if config.groups.len() <= 1 {
-        return Err("At least one context group is required".to_string());
-    }
-    let original_length = config.groups.len();
-    config.groups.retain(|group| group.id != group_id);
-    if config.groups.len() == original_length {
-        return Err(format!("Unknown group: {group_id}"));
-    }
-    config
-        .context_assignments
-        .retain(|_, assigned_group| assigned_group != &group_id);
-    save_config_to_path(&path, &config)?;
-    Ok(config)
+    delete_group_from_path(&config_path(&app)?, &group_id)
 }
 
 #[tauri::command]
@@ -199,13 +174,41 @@ pub fn assign_context_group<R: tauri::Runtime>(
     context_id: String,
     group_id: String,
 ) -> Result<WorkbenchConfig, String> {
-    let path = config_path(&app)?;
-    let mut config = load_config_from_path(&path)?;
-    if !config.groups.iter().any(|group| group.id == group_id) {
+    assign_context_group_at_path(&config_path(&app)?, context_id, group_id)
+}
+
+fn delete_group_from_path(path: &Path, group_id: &str) -> Result<WorkbenchConfig, String> {
+    let mut config = load_config_from_path(path)?;
+    let original_length = config.groups.len();
+    config.groups.retain(|group| group.id != group_id);
+    if config.groups.len() == original_length {
         return Err(format!("Unknown group: {group_id}"));
     }
-    config.context_assignments.insert(context_id, group_id);
-    save_config_to_path(&path, &config)?;
+    config
+        .context_assignments
+        .retain(|_, assigned_group| assigned_group != group_id);
+    save_config_to_path(path, &config)?;
+    Ok(config)
+}
+
+fn assign_context_group_at_path(
+    path: &Path,
+    context_id: String,
+    group_id: String,
+) -> Result<WorkbenchConfig, String> {
+    let mut config = load_config_from_path(path)?;
+
+    if group_id.is_empty() {
+        config.context_assignments.remove(&context_id);
+    } else {
+        if !config.groups.iter().any(|group| group.id == group_id) {
+            return Err(format!("Unknown group: {group_id}"));
+        }
+
+        config.context_assignments.insert(context_id, group_id);
+    }
+
+    save_config_to_path(path, &config)?;
     Ok(config)
 }
 
@@ -527,6 +530,89 @@ mod tests {
 
         assert_eq!(loaded.recent_runs[0]["runId"], "run-1");
         assert_eq!(loaded.recent_runs[0]["status"]["exitCode"], 0);
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn default_config_has_no_preset_groups() {
+        let config = WorkbenchConfig::default();
+
+        assert!(config.groups.is_empty());
+        assert!(config.context_assignments.is_empty());
+    }
+
+    #[test]
+    fn deletes_last_group_and_clears_its_assignments() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        let mut config = WorkbenchConfig::default();
+        config.groups.push(ContextGroup {
+            id: "group-1".to_string(),
+            name: "Core".to_string(),
+            unknown: Map::new(),
+        });
+        config
+            .context_assignments
+            .insert("/Users/example/repo".to_string(), "group-1".to_string());
+        save_config_to_path(&path, &config).unwrap();
+
+        let updated = delete_group_from_path(&path, "group-1").unwrap();
+
+        assert!(updated.groups.is_empty());
+        assert!(updated.context_assignments.is_empty());
+        let reloaded = load_config_from_path(&path).unwrap();
+        assert!(reloaded.groups.is_empty());
+        assert!(reloaded.context_assignments.is_empty());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn unassigns_context_when_group_id_is_empty() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        let mut config = WorkbenchConfig::default();
+        config.groups.push(ContextGroup {
+            id: "group-1".to_string(),
+            name: "Core".to_string(),
+            unknown: Map::new(),
+        });
+        config
+            .context_assignments
+            .insert("/Users/example/repo".to_string(), "group-1".to_string());
+        save_config_to_path(&path, &config).unwrap();
+
+        let updated =
+            assign_context_group_at_path(&path, "/Users/example/repo".to_string(), String::new())
+                .unwrap();
+
+        assert!(updated.context_assignments.is_empty());
+        let reloaded = load_config_from_path(&path).unwrap();
+        assert!(reloaded.context_assignments.is_empty());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_unknown_non_empty_group_id() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        save_config_to_path(&path, &WorkbenchConfig::default()).unwrap();
+
+        let error = assign_context_group_at_path(
+            &path,
+            "/Users/example/repo".to_string(),
+            "missing".to_string(),
+        )
+        .unwrap_err();
+
+        assert!(error.contains("Unknown group: missing"));
+        let reloaded = load_config_from_path(&path).unwrap();
+        assert!(reloaded.context_assignments.is_empty());
 
         fs::remove_dir_all(directory).unwrap();
     }

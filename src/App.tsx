@@ -14,6 +14,7 @@ import {
   openRepositoryInVSCode,
   refreshRepositoryGit,
   renameGroup,
+  revealInFileManager,
   saveGlobalSettings,
   setContextTrusted,
 } from "./api"
@@ -39,11 +40,6 @@ import type {
   Operation,
   WorkingContext,
 } from "./types"
-
-const defaultGroups: ContextGroup[] = [
-  { id: "pinned", name: "Pinned" },
-  { id: "workspace", name: "Workspace" },
-]
 
 const defaultGlobalSettings: GlobalSettings = {
   discoveryFolders: ["~/Code"],
@@ -74,14 +70,11 @@ function App() {
   const [searchValue, setSearchValue] = useState("")
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
-  const [groups, setGroups] = useState<ContextGroup[]>(defaultGroups)
+  const [groups, setGroups] = useState<ContextGroup[]>([])
   const [contexts, setContexts] = useState<WorkingContext[]>([])
   const [activeContextId, setActiveContextId] = useState("")
   const [refreshingRepositories, setRefreshingRepositories] = useState(false)
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
-    pinned: true,
-    workspace: true,
-  })
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
   const [groupDialog, setGroupDialog] = useState<
     { mode: "create" } | { mode: "rename"; group: ContextGroup } | null
   >(null)
@@ -119,6 +112,7 @@ function App() {
   const activeContext =
     contexts.find((context) => context.id === activeContextId) ?? contexts[0] ?? emptyWorkingContext
   const activeCheckPipeline = checkPipelines[activeContext.repoName] ?? []
+
   const {
     runs,
     terminalRuns,
@@ -137,6 +131,7 @@ function App() {
     setTrustPromptContextId,
     reportBackendError,
   })
+
   const {
     handleRegisterOperation,
     handleRemoveOperation,
@@ -189,31 +184,36 @@ function App() {
         if (!active) return
 
         setGlobalSettings(config.globalSettings)
-        setGroups(config.groups.length > 0 ? config.groups : defaultGroups)
+        setGroups(config.groups)
         if (config.operations.length > 0) setOperations(config.operations)
+
         if (config.libraryScripts.length > 0) {
           setScripts(config.libraryScripts)
           setSelectedScriptId(config.libraryScripts[0].id)
         }
+
         const libraryScripts = await listLibraryScripts(config.globalSettings.scriptLibraryPath)
         if (!active) return
+
         setScripts(libraryScripts)
         setSelectedScriptId(libraryScripts[0]?.id ?? "")
 
         const discoveredContexts = mapDiscoveredRepositories(
           await discoverRepositories(config.globalSettings.discoveryFolders),
           config.contextAssignments,
-          config.groups[0]?.id ?? defaultGroups[0].id,
           config.trustedContextIds,
         )
         if (!active) return
 
         setContexts(discoveredContexts)
         setActiveContextId(discoveredContexts[0]?.id ?? "")
+
         const initialContext = discoveredContexts[0]
         setTrustPromptContextId(initialContext && !initialContext.trusted ? initialContext.id : "")
+
         const discoveredOperations = await discoverContexts(discoveredContexts)
         if (!active) return
+
         setOperations((current) => mergeDiscoveredOperations(current, discoveredOperations))
       } catch (error) {
         if (!active) return
@@ -223,6 +223,7 @@ function App() {
     }
 
     void loadWorkbench()
+
     return () => {
       active = false
     }
@@ -230,22 +231,27 @@ function App() {
 
   const refreshRepositories = async () => {
     setRefreshingRepositories(true)
+
     try {
       const contextAssignments = Object.fromEntries(
-        contexts.map((context) => [context.id, context.groupId]),
+        contexts
+          .filter((context) => context.groupId)
+          .map((context) => [context.id, context.groupId]),
       )
+
       const discoveredContexts = mapDiscoveredRepositories(
         await discoverRepositories(globalSettings.discoveryFolders),
         contextAssignments,
-        groups[0]?.id ?? defaultGroups[0].id,
         contexts.filter((context) => context.trusted).map((context) => context.id),
       )
+
       setContexts(discoveredContexts)
       setActiveContextId((current) =>
         discoveredContexts.some((context) => context.id === current)
           ? current
           : (discoveredContexts[0]?.id ?? ""),
       )
+
       const discoveredOperations = await discoverContexts(discoveredContexts)
       setOperations((current) => mergeDiscoveredOperations(current, discoveredOperations))
     } catch (error) {
@@ -290,11 +296,40 @@ function App() {
     }
   }
 
+  const revealContextInFileManager = async (context: WorkingContext) => {
+    setContextMenu(null)
+    try {
+      await revealInFileManager(context.path, false)
+    } catch (error) {
+      reportBackendError(`open ${context.label} in file manager`, error)
+    }
+  }
+
+  const runForGroupContexts = async (
+    group: ContextGroup,
+    actionLabel: string,
+    run: (context: WorkingContext) => Promise<void>,
+  ) => {
+    setGroupMenu(null)
+    const groupContexts = contexts.filter((context) => context.groupId === group.id)
+    if (groupContexts.length === 0) return
+
+    const results = await Promise.allSettled(groupContexts.map(run))
+    const failed = results.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    )
+    if (failed) {
+      reportBackendError(`${actionLabel} for ${group.name}`, failed.reason)
+    }
+  }
+
   const moveContextToGroup = (contextId: string, groupId: string) => {
     void assignContextGroup(contextId, groupId)
       .then(() => {
         setContexts((previous) => moveContextToGroupInList(previous, contextId, groupId))
-        setExpandedGroups((previous) => ({ ...previous, [groupId]: true }))
+        if (groupId) {
+          setExpandedGroups((previous) => ({ ...previous, [groupId]: true }))
+        }
         setContextMenu(null)
       })
       .catch((error) => reportBackendError("assign repository group", error))
@@ -325,6 +360,7 @@ function App() {
     event.preventDefault()
     const trimmed = groupNameInput.trim()
     if (!trimmed || !groupDialog) return
+
     try {
       if (groupDialog.mode === "create") {
         const created = await createGroup(trimmed)
@@ -338,6 +374,7 @@ function App() {
           ),
         )
       }
+
       setGroupDialog(null)
     } catch (error) {
       reportBackendError("save repository group", error)
@@ -345,17 +382,19 @@ function App() {
   }
 
   const deleteGroup = (groupId: string) => {
-    if (groups.length <= 1) return
-    const fallbackGroup = groups.find((group) => group.id !== groupId)
-    if (!fallbackGroup) return
     void deleteGroupApi(groupId)
       .then(() => {
         setContexts((previous) =>
           previous.map((context) =>
-            context.groupId === groupId ? { ...context, groupId: fallbackGroup.id } : context,
+            context.groupId === groupId ? { ...context, groupId: "" } : context,
           ),
         )
         setGroups((previous) => previous.filter((group) => group.id !== groupId))
+        setExpandedGroups((previous) => {
+          const next = { ...previous }
+          delete next[groupId]
+          return next
+        })
         setGroupMenu(null)
       })
       .catch((error) => reportBackendError("delete repository group", error))
@@ -399,7 +438,7 @@ function App() {
         onToggleGroup={(groupId) =>
           setExpandedGroups((previous) => ({
             ...previous,
-            [groupId]: !previous[groupId],
+            [groupId]: !(previous[groupId] ?? true),
           }))
         }
         onOpenGroupMenu={(anchorEl, group) => setGroupMenu({ anchorEl, group })}
@@ -485,6 +524,9 @@ function App() {
       <AppOverlays
         openEditorError={openEditorError}
         groupMenu={groupMenu}
+        groupMenuHasContexts={Boolean(
+          groupMenu && contexts.some((context) => context.groupId === groupMenu.group.id),
+        )}
         contextMenu={contextMenu}
         groups={groups}
         groupDialog={groupDialog}
@@ -496,10 +538,21 @@ function App() {
         scriptLibraryPath={globalSettings.scriptLibraryPath}
         onCloseEditorError={() => setOpenEditorError(null)}
         onCloseGroupMenu={() => setGroupMenu(null)}
+        onOpenGroupInVSCode={(group) =>
+          void runForGroupContexts(group, "open repositories in VS Code", (context) =>
+            openRepositoryInVSCode(context.path),
+          )
+        }
+        onRevealGroupInFileManager={(group) =>
+          void runForGroupContexts(group, "open repositories in file manager", (context) =>
+            revealInFileManager(context.path, false),
+          )
+        }
         onRenameGroup={openRenameGroupDialog}
         onDeleteGroup={deleteGroup}
         onCloseContextMenu={() => setContextMenu(null)}
         onRegisterInContext={registerInContext}
+        onRevealInFileManager={(context) => void revealContextInFileManager(context)}
         onMoveContext={moveContextToGroup}
         onCloseGroupDialog={() => setGroupDialog(null)}
         onGroupNameChange={setGroupNameInput}

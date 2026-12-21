@@ -1,3 +1,4 @@
+import { useState } from "react"
 import {
   Badge,
   Box,
@@ -59,6 +60,12 @@ export default function AppSidebar({
   onOpenContextMenu,
   onSetActiveArea,
 }: AppSidebarProps) {
+  const [ungroupedExpanded, setUngroupedExpanded] = useState(true)
+  const groupIds = new Set(groups.map((group) => group.id))
+  const ungroupedContexts = filteredContexts.filter(
+    (context) => !context.groupId || !groupIds.has(context.groupId),
+  )
+
   const renderContext = (context: (typeof contexts)[number]) => {
     const selected = activeArea === "project" && activeContext.id === context.id
     const isRunning = runs.some((run) => run.contextId === context.id && run.status === "running")
@@ -331,7 +338,7 @@ export default function AppSidebar({
           }}
         >
           <Typography variant="overline" color="text.secondary">
-            Groups
+            Projects
           </Typography>
           <Tooltip title="New group">
             <IconButton
@@ -350,62 +357,91 @@ export default function AppSidebar({
         sx={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", px: 0.75, py: 0.75 }}
       >
         {open ? (
-          groups.map((group) => {
-            const items = filteredContexts.filter((context) => context.groupId === group.id)
-            if (searchValue.trim() && items.length === 0) return null
-            const isExpanded = expandedGroups[group.id] ?? true
+          <>
+            {groups.map((group) => {
+              const items = filteredContexts.filter((context) => context.groupId === group.id)
+              if (searchValue.trim() && items.length === 0) return null
+              const isExpanded = expandedGroups[group.id] ?? true
 
-            return (
-              <Box key={group.id} sx={{ mb: 1 }}>
-                <Box
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    "& .group-actions": { opacity: 0, transition: "opacity 120ms ease" },
-                    "&:hover .group-actions, &:focus-within .group-actions": { opacity: 1 },
-                  }}
-                >
+              return (
+                <Box key={group.id} sx={{ mb: 1 }}>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      "& .group-actions": { opacity: 0, transition: "opacity 120ms ease" },
+                      "&:hover .group-actions, &:focus-within .group-actions": { opacity: 1 },
+                    }}
+                  >
+                    <ListItemButton
+                      onClick={() => onToggleGroup(group.id)}
+                      sx={{ py: 0.35, px: 1, minHeight: 28, flex: 1 }}
+                    >
+                      <Typography variant="overline" color="text.secondary" noWrap sx={{ flex: 1 }}>
+                        {group.name} ({items.length})
+                      </Typography>
+                      {isExpanded ? (
+                        <ExpandLessIcon sx={{ fontSize: 16, color: "text.secondary" }} />
+                      ) : (
+                        <ExpandMoreIcon sx={{ fontSize: 16, color: "text.secondary" }} />
+                      )}
+                    </ListItemButton>
+                    <IconButton
+                      size="small"
+                      className="group-actions"
+                      aria-label={`Manage group ${group.name}`}
+                      onClick={(event) => onOpenGroupMenu(event.currentTarget, group)}
+                      sx={{ p: 0.25, mr: 0.25 }}
+                    >
+                      <MoreVertIcon sx={{ fontSize: 14 }} />
+                    </IconButton>
+                  </Box>
+                  <Collapse in={isExpanded} timeout="auto" unmountOnExit>
+                    <List dense disablePadding sx={{ mt: 0.25 }}>
+                      {items.length > 0 ? (
+                        items.map(renderContext)
+                      ) : (
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ display: "block", px: 1.25, py: 0.5, fontStyle: "italic" }}
+                        >
+                          Empty group — use item menu to move repos here
+                        </Typography>
+                      )}
+                    </List>
+                  </Collapse>
+                </Box>
+              )
+            })}
+            {ungroupedContexts.length > 0 &&
+              (groups.length === 0 ? (
+                <List dense disablePadding>
+                  {ungroupedContexts.map(renderContext)}
+                </List>
+              ) : (
+                <Box sx={{ mb: 1 }}>
                   <ListItemButton
-                    onClick={() => onToggleGroup(group.id)}
+                    onClick={() => setUngroupedExpanded((previous) => !previous)}
                     sx={{ py: 0.35, px: 1, minHeight: 28, flex: 1 }}
                   >
                     <Typography variant="overline" color="text.secondary" noWrap sx={{ flex: 1 }}>
-                      {group.name} ({items.length})
+                      Ungrouped ({ungroupedContexts.length})
                     </Typography>
-                    {isExpanded ? (
+                    {ungroupedExpanded ? (
                       <ExpandLessIcon sx={{ fontSize: 16, color: "text.secondary" }} />
                     ) : (
                       <ExpandMoreIcon sx={{ fontSize: 16, color: "text.secondary" }} />
                     )}
                   </ListItemButton>
-                  <IconButton
-                    size="small"
-                    className="group-actions"
-                    aria-label={`Manage group ${group.name}`}
-                    onClick={(event) => onOpenGroupMenu(event.currentTarget, group)}
-                    sx={{ p: 0.25, mr: 0.25 }}
-                  >
-                    <MoreVertIcon sx={{ fontSize: 14 }} />
-                  </IconButton>
+                  <Collapse in={ungroupedExpanded} timeout="auto" unmountOnExit>
+                    <List dense disablePadding sx={{ mt: 0.25 }}>
+                      {ungroupedContexts.map(renderContext)}
+                    </List>
+                  </Collapse>
                 </Box>
-                <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                  <List dense disablePadding sx={{ mt: 0.25 }}>
-                    {items.length > 0 ? (
-                      items.map(renderContext)
-                    ) : (
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                        sx={{ display: "block", px: 1.25, py: 0.5, fontStyle: "italic" }}
-                      >
-                        Empty group — use item menu to move repos here
-                      </Typography>
-                    )}
-                  </List>
-                </Collapse>
-              </Box>
-            )
-          })
+              ))}
+          </>
         ) : (
           <List dense disablePadding>
             {filteredContexts.map(renderContext)}
