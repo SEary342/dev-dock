@@ -1,4 +1,4 @@
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::Stdio;
 use std::{
     path::{Path, PathBuf},
@@ -63,35 +63,35 @@ fn validate_repository_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+const MACOS_VSCODE_CLI: &str =
+    "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code";
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
+fn vscode_cli_args(path: &Path) -> [&std::ffi::OsStr; 2] {
+    [std::ffi::OsStr::new("-n"), path.as_os_str()]
+}
+
 fn launch_vscode(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    {
-        let output = Command::new("open")
-            .arg("-a")
-            .arg("Visual Studio Code")
-            .arg(&path)
-            .output()
-            .map_err(|error| format!("Could not launch macOS `open`: {error}"))?;
-        if !output.status.success() {
-            let details = String::from_utf8_lossy(&output.stderr);
-            return Err(format!(
-                "Could not open {} in Visual Studio Code: {}",
-                path.display(),
-                details.trim()
-            ));
-        }
-        return Ok(());
-    }
+    let program = if Path::new(MACOS_VSCODE_CLI).is_file() {
+        MACOS_VSCODE_CLI
+    } else {
+        "code"
+    };
 
     #[cfg(any(target_os = "linux", target_os = "windows"))]
+    let program = "code";
+
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     {
-        Command::new("code")
-            .arg(&path)
+        Command::new(program)
+            .args(vscode_cli_args(path))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|error| format!("Could not launch VS Code using `code`: {error}"))?;
+            .map_err(|error| format!("Could not launch VS Code using `{program}`: {error}"))?;
         return Ok(());
     }
 
@@ -217,5 +217,18 @@ mod tests {
         assert_eq!(result, Err("launch failed".to_string()));
 
         fs::remove_dir_all(repository).unwrap();
+    }
+
+    #[test]
+    fn passes_new_window_flag_to_vscode_cli() {
+        let path = Path::new("/tmp/project");
+
+        assert_eq!(
+            vscode_cli_args(path),
+            [
+                std::ffi::OsStr::new("-n"),
+                std::ffi::OsStr::new("/tmp/project"),
+            ]
+        );
     }
 }

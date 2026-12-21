@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test"
-import { getDesktopOS } from "./utils"
+import { getDesktopOS, getOpenInDirLabel } from "./utils"
 
 function mockNavigator(value: unknown) {
   vi.stubGlobal("navigator", value)
@@ -60,5 +60,20 @@ describe("getDesktopOS", () => {
 
     mockNavigator(undefined)
     expect(getDesktopOS()).toBe("Unknown")
+  })
+})
+
+describe("getOpenInDirLabel", () => {
+  it.each([
+    ["macOS", false, "Reveal in Finder"],
+    ["macOS", true, "Reveal all in Finder"],
+    ["Windows", false, "Open Folder"],
+    ["Windows", true, "Open all folders"],
+    ["Linux", false, "Open Directory"],
+    ["Linux", true, "Open all directories"],
+    ["Unknown", false, "Open Directory"],
+    ["Unknown", true, "Open all directories"],
+  ] as const)("returns %j for %s (multiple=%s)", (os, multiple, expectedLabel) => {
+    expect(getOpenInDirLabel(os, multiple)).toBe(expectedLabel)
   })
 })

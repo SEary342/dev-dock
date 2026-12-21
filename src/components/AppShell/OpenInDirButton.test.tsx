@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
-import OpenInDirButton, { getLabel } from "./OpenInDirButton"
+import OpenInDirButton from "./OpenInDirButton"
 
 const invokeMock = vi.hoisted(() => vi.fn())
 const getDesktopOSMock = vi.hoisted(() =>
@@ -11,9 +11,13 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
 }))
 
-vi.mock("./utils", () => ({
-  getDesktopOS: getDesktopOSMock,
-}))
+vi.mock("./utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./utils")>()
+  return {
+    ...actual,
+    getDesktopOS: getDesktopOSMock,
+  }
+})
 
 beforeEach(() => {
   invokeMock.mockReset()
@@ -23,17 +27,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-})
-
-describe("getLabel", () => {
-  it.each([
-    ["macOS", "Reveal in Finder"],
-    ["Windows", "Open Folder"],
-    ["Linux", "Open Directory"],
-    ["Unknown", "Open Directory"],
-  ] as const)("returns %j for %s", (os, expectedLabel) => {
-    expect(getLabel(os)).toBe(expectedLabel)
-  })
 })
 
 describe("OpenInDirButton", () => {

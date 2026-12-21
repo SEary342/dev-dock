@@ -29,6 +29,12 @@ export const deleteGroup = (groupId: string) => invoke<WorkbenchConfig>("delete_
 export const assignContextGroup = (contextId: string, groupId: string) =>
   invoke<WorkbenchConfig>("assign_context_group", { contextId, groupId })
 
+export const reorderGroups = (groupIds: string[]) =>
+  invoke<WorkbenchConfig>("reorder_groups", { groupIds })
+
+export const reorderContexts = (contextIds: string[]) =>
+  invoke<WorkbenchConfig>("reorder_contexts", { contextIds })
+
 export const setContextTrusted = (contextId: string, trusted: boolean) =>
   invoke<WorkbenchConfig>("set_context_trusted", { contextId, trusted })
 
@@ -80,6 +86,9 @@ export const discoverLocalScripts = (repo: WorkingContext) =>
 export const openRepositoryInVSCode = (path: string) =>
   invoke<void>("open_repository_in_vscode", { path })
 
+export const revealInFileManager = (path: string, createIfMissing = true) =>
+  invoke<void>("reveal_in_file_manager", { path, createIfMissing })
+
 export const startRun = (
   runId: string,
   contextId: string,
@@ -120,7 +129,6 @@ export const listRecentRuns = () => invoke<RecentRun[]>("list_recent_runs")
 export const mapDiscoveredRepositories = (
   discovered: DiscoveredRepository[],
   contextAssignments: Record<string, string>,
-  fallbackGroupId: string,
   trustedContextIds: string[],
 ): WorkingContext[] => {
   const uniqueRepositories = [...new Map(discovered.map((repo) => [repo.path, repo])).values()]
@@ -135,7 +143,7 @@ export const mapDiscoveredRepositories = (
     isWorktree: repo.isWorktree,
     repoTypes: repo.repoTypes,
     fileTypes: repo.fileTypes,
-    groupId: contextAssignments[repo.path] ?? fallbackGroupId,
+    groupId: contextAssignments[repo.path] ?? "",
     tags: repo.repoTypes.map((repoType) => repoType.toLowerCase()),
     trusted: trustedContextIds.includes(repo.path),
   }))

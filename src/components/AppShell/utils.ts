@@ -27,3 +27,16 @@ export function getDesktopOS(): DesktopOS {
 
   return "Unknown"
 }
+
+export function getOpenInDirLabel(os: DesktopOS = getDesktopOS(), multiple = false): string {
+  switch (os) {
+    case "macOS":
+      return multiple ? "Reveal all in Finder" : "Reveal in Finder"
+    case "Windows":
+      return multiple ? "Open all folders" : "Open Folder"
+    case "Linux":
+    case "Unknown":
+    default:
+      return multiple ? "Open all directories" : "Open Directory"
+  }
+}

@@ -31,6 +31,9 @@ export default function ProjectSettingsPanel({
   onChangeTrust,
 }: ProjectSettingsPanelProps) {
   const [envOverride, setEnvOverride] = useState("RUST_LOG=info")
+  const selectedGroupId = groups.some((group) => group.id === context.groupId)
+    ? context.groupId
+    : ""
   const repoOperations = operations.filter(
     (operation) => !operation.ownerRepo || operation.ownerRepo === context.repoName,
   )
@@ -58,10 +61,15 @@ export default function ProjectSettingsPanel({
               select
               size="small"
               label="Sidebar Group"
-              value={context.groupId}
+              value={selectedGroupId}
               onChange={(event) => onChangeGroup(context.id, event.target.value)}
+              slotProps={{
+                inputLabel: { shrink: true },
+                select: { displayEmpty: true },
+              }}
               sx={{ minWidth: 160 }}
             >
+              <MenuItem value="">Ungrouped</MenuItem>
               {groups.map((group) => (
                 <MenuItem key={group.id} value={group.id}>
                   {group.name}

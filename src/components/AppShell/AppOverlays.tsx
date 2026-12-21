@@ -1,3 +1,4 @@
+import { useMemo } from "react"
 import {
   Alert,
   Box,
@@ -15,10 +16,14 @@ import {
   TextField,
 } from "@mui/material"
 import AddIcon from "@mui/icons-material/Add"
+import CodeIcon from "@mui/icons-material/Code"
 import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined"
 import DriveFileMoveOutlinedIcon from "@mui/icons-material/DriveFileMoveOutlined"
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined"
+import FolderOffOutlinedIcon from "@mui/icons-material/FolderOffOutlined"
+import FolderOpenIcon from "@mui/icons-material/FolderOpen"
 import RegisterOperationDialog from "../RegisterOperationDialog"
+import { getDesktopOS, getOpenInDirLabel } from "./utils"
 import type { ContextGroup, LibraryScript, Operation, WorkingContext } from "../../types"
 
 type GroupDialog = { mode: "create" } | { mode: "rename"; group: ContextGroup } | null
@@ -26,6 +31,7 @@ type GroupDialog = { mode: "create" } | { mode: "rename"; group: ContextGroup } 
 type AppOverlaysProps = {
   openEditorError: string | null
   groupMenu: { anchorEl: HTMLElement; group: ContextGroup } | null
+  groupMenuHasContexts: boolean
   contextMenu: { anchorEl: HTMLElement; context: WorkingContext } | null
   groups: ContextGroup[]
   groupDialog: GroupDialog
@@ -37,10 +43,13 @@ type AppOverlaysProps = {
   scriptLibraryPath: string
   onCloseEditorError: () => void
   onCloseGroupMenu: () => void
+  onOpenGroupInVSCode: (group: ContextGroup) => void
+  onRevealGroupInFileManager: (group: ContextGroup) => void
   onRenameGroup: (group: ContextGroup) => void
   onDeleteGroup: (groupId: string) => void
   onCloseContextMenu: () => void
   onRegisterInContext: (context: WorkingContext) => void
+  onRevealInFileManager: (context: WorkingContext) => void
   onMoveContext: (contextId: string, groupId: string) => void
   onCloseGroupDialog: () => void
   onGroupNameChange: (name: string) => void
@@ -54,6 +63,7 @@ type AppOverlaysProps = {
 export default function AppOverlays({
   openEditorError,
   groupMenu,
+  groupMenuHasContexts,
   contextMenu,
   groups,
   groupDialog,
@@ -65,10 +75,13 @@ export default function AppOverlays({
   scriptLibraryPath,
   onCloseEditorError,
   onCloseGroupMenu,
+  onOpenGroupInVSCode,
+  onRevealGroupInFileManager,
   onRenameGroup,
   onDeleteGroup,
   onCloseContextMenu,
   onRegisterInContext,
+  onRevealInFileManager,
   onMoveContext,
   onCloseGroupDialog,
   onGroupNameChange,
@@ -78,6 +91,12 @@ export default function AppOverlays({
   onCloseTrustPrompt,
   onTrustPromptContext,
 }: AppOverlaysProps) {
+  const desktopOS = useMemo(() => getDesktopOS(), [])
+  const openDirLabel = useMemo(() => getOpenInDirLabel(desktopOS), [desktopOS])
+  const openAllInDirLabel = useMemo(() => getOpenInDirLabel(desktopOS, true), [desktopOS])
+  const contextHasAssignedGroup = Boolean(contextMenu?.context.groupId)
+  const moveTargets = groups.filter((group) => group.id !== contextMenu?.context.groupId)
+
   return (
     <>
       <Snackbar
@@ -95,16 +114,32 @@ export default function AppOverlays({
         open={Boolean(groupMenu)}
         onClose={onCloseGroupMenu}
       >
+        <MenuItem
+          disabled={!groupMenuHasContexts}
+          onClick={() => groupMenu && onOpenGroupInVSCode(groupMenu.group)}
+        >
+          <ListItemIcon>
+            <CodeIcon fontSize="small" />
+          </ListItemIcon>
+          Open all in VS Code
+        </MenuItem>
+        <MenuItem
+          disabled={!groupMenuHasContexts}
+          onClick={() => groupMenu && onRevealGroupInFileManager(groupMenu.group)}
+        >
+          <ListItemIcon>
+            <FolderOpenIcon fontSize="small" />
+          </ListItemIcon>
+          {openAllInDirLabel}
+        </MenuItem>
+        <Divider />
         <MenuItem onClick={() => groupMenu && onRenameGroup(groupMenu.group)}>
           <ListItemIcon>
             <EditOutlinedIcon fontSize="small" />
           </ListItemIcon>
           Rename group
         </MenuItem>
-        <MenuItem
-          disabled={groups.length <= 1}
-          onClick={() => groupMenu && onDeleteGroup(groupMenu.group.id)}
-        >
+        <MenuItem onClick={() => groupMenu && onDeleteGroup(groupMenu.group.id)}>
           <ListItemIcon>
             <DeleteOutlinedIcon fontSize="small" />
           </ListItemIcon>
@@ -123,20 +158,32 @@ export default function AppOverlays({
           </ListItemIcon>
           Register script in {contextMenu?.context.repoName}
         </MenuItem>
-        {groups.length > 1 && <Divider />}
-        {groups
-          .filter((group) => group.id !== contextMenu?.context.groupId)
-          .map((group) => (
-            <MenuItem
-              key={group.id}
-              onClick={() => contextMenu && onMoveContext(contextMenu.context.id, group.id)}
-            >
-              <ListItemIcon>
-                <DriveFileMoveOutlinedIcon fontSize="small" />
-              </ListItemIcon>
-              Move to {group.name}
-            </MenuItem>
-          ))}
+        <MenuItem onClick={() => contextMenu && onRevealInFileManager(contextMenu.context)}>
+          <ListItemIcon>
+            <FolderOpenIcon fontSize="small" />
+          </ListItemIcon>
+          {openDirLabel}
+        </MenuItem>
+        {(contextHasAssignedGroup || moveTargets.length > 0) && <Divider />}
+        {contextHasAssignedGroup && (
+          <MenuItem onClick={() => contextMenu && onMoveContext(contextMenu.context.id, "")}>
+            <ListItemIcon>
+              <FolderOffOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            Remove from group
+          </MenuItem>
+        )}
+        {moveTargets.map((group) => (
+          <MenuItem
+            key={group.id}
+            onClick={() => contextMenu && onMoveContext(contextMenu.context.id, group.id)}
+          >
+            <ListItemIcon>
+              <DriveFileMoveOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            Move to {group.name}
+          </MenuItem>
+        ))}
       </Menu>
 
       <Dialog open={Boolean(groupDialog)} onClose={onCloseGroupDialog} maxWidth="xs" fullWidth>
