@@ -175,6 +175,7 @@ export type WorkbenchConfig = {
   groups: ContextGroup[]
   contextAssignments: Record<string, string>
   trustedContextIds: string[]
+  contextOrder: string[]
   operations: Operation[]
   operationPresets: unknown[]
   contextEnvOverrides: unknown[]

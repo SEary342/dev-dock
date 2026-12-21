@@ -72,6 +72,54 @@ export function moveContextToGroup(
   return contexts.map((context) => (context.id === contextId ? { ...context, groupId } : context))
 }
 
+export function sortContextsByOrder(
+  contexts: WorkingContext[],
+  contextOrder: string[],
+): WorkingContext[] {
+  if (contextOrder.length === 0) return contexts
+  const orderIndex = new Map(contextOrder.map((id, index) => [id, index]))
+
+  return [...contexts].sort((a, b) => {
+    const indexA = orderIndex.get(a.id)
+    const indexB = orderIndex.get(b.id)
+    if (indexA !== undefined && indexB !== undefined) return indexA - indexB
+    if (indexA !== undefined) return -1
+    if (indexB !== undefined) return 1
+    return 0
+  })
+}
+
+export function reorderListById<T extends { id: string }>(
+  items: T[],
+  draggedId: string,
+  targetId: string,
+  position: "before" | "after",
+): T[] {
+  if (draggedId === targetId) return items
+  const draggedIndex = items.findIndex((item) => item.id === draggedId)
+  const targetIndex = items.findIndex((item) => item.id === targetId)
+  if (draggedIndex === -1 || targetIndex === -1) return items
+
+  const next = [...items]
+  const [dragged] = next.splice(draggedIndex, 1)
+  const updatedTargetIndex = next.findIndex((item) => item.id === targetId)
+  const insertAt = position === "before" ? updatedTargetIndex : updatedTargetIndex + 1
+  next.splice(insertAt, 0, dragged)
+  return next
+}
+
+export function moveContextToPosition(
+  contexts: WorkingContext[],
+  draggedId: string,
+  targetId: string,
+  position: "before" | "after",
+  targetGroupId?: string,
+): WorkingContext[] {
+  const reordered = reorderListById(contexts, draggedId, targetId, position)
+  if (targetGroupId === undefined) return reordered
+  return moveContextToGroup(reordered, draggedId, targetGroupId)
+}
+
 export function removeOperation(operations: Operation[], operationId: string): Operation[] {
   return operations.filter((operation) => operation.id !== operationId)
 }

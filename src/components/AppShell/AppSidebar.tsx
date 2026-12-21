@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, type DragEvent } from "react"
 import {
   Badge,
   Box,
@@ -29,12 +29,27 @@ import MoreVertIcon from "@mui/icons-material/MoreVert"
 import RefreshIcon from "@mui/icons-material/Refresh"
 import SearchIcon from "@mui/icons-material/Search"
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined"
+import UnfoldLessIcon from "@mui/icons-material/UnfoldLess"
+import UnfoldMoreIcon from "@mui/icons-material/UnfoldMore"
 import ViewInArIcon from "@mui/icons-material/ViewInAr"
 import devdockIcon from "../../assets/devdock-icon.png"
 import type { AppSidebarProps } from "./types"
 
 const expandedWidth = 248
 const collapsedWidth = 54
+
+type DragState = { type: "group"; id: string } | { type: "context"; id: string } | null
+
+type DropTarget =
+  | { type: "group"; id: string; position: "before" | "after" }
+  | { type: "group-container"; id: string }
+  | { type: "context"; id: string; position: "before" | "after" }
+  | null
+
+const getDropPosition = (event: DragEvent<HTMLElement>): "before" | "after" => {
+  const rect = event.currentTarget.getBoundingClientRect()
+  return event.clientY < rect.top + rect.height / 2 ? "before" : "after"
+}
 
 export default function AppSidebar({
   open,
@@ -54,21 +69,45 @@ export default function AppSidebar({
   onSearchChange,
   onCreateGroup,
   onToggleGroup,
+  onSetAllGroupsExpanded,
   onOpenGroupMenu,
+  onReorderGroups,
   onSelectContext,
   onOpenContext,
   onOpenContextMenu,
+  onMoveContextToGroup,
+  onReorderContext,
   onSetActiveArea,
 }: AppSidebarProps) {
   const [ungroupedExpanded, setUngroupedExpanded] = useState(true)
+  const [dragState, setDragState] = useState<DragState>(null)
+  const [dropTarget, setDropTarget] = useState<DropTarget>(null)
   const groupIds = new Set(groups.map((group) => group.id))
   const ungroupedContexts = filteredContexts.filter(
     (context) => !context.groupId || !groupIds.has(context.groupId),
   )
+  const anyGroupExpanded =
+    groups.some((group) => expandedGroups[group.id] ?? true) ||
+    (ungroupedContexts.length > 0 && ungroupedExpanded)
+
+  const clearDragState = () => {
+    setDragState(null)
+    setDropTarget(null)
+  }
 
   const renderContext = (context: (typeof contexts)[number]) => {
     const selected = activeArea === "project" && activeContext.id === context.id
     const isRunning = runs.some((run) => run.contextId === context.id && run.status === "running")
+    const isDragging = dragState?.type === "context" && dragState.id === context.id
+    const isDropBefore =
+      dropTarget?.type === "context" &&
+      dropTarget.id === context.id &&
+      dropTarget.position === "before"
+    const isDropAfter =
+      dropTarget?.type === "context" &&
+      dropTarget.id === context.id &&
+      dropTarget.position === "after"
+    const effectiveGroupId = groupIds.has(context.groupId) ? context.groupId : ""
     const button = (
       <ListItemButton
         selected={selected}
@@ -130,10 +169,42 @@ export default function AppSidebar({
       <ListItem
         key={context.id}
         disablePadding
+        draggable={open}
+        onDragStart={(event) => {
+          if (!open) return
+          event.stopPropagation()
+          event.dataTransfer.effectAllowed = "move"
+          event.dataTransfer.setData("text/plain", context.id)
+          setDragState({ type: "context", id: context.id })
+        }}
+        onDragOver={(event) => {
+          if (!open || dragState?.type !== "context" || dragState.id === context.id) return
+          event.preventDefault()
+          event.stopPropagation()
+          event.dataTransfer.dropEffect = "move"
+          setDropTarget({
+            type: "context",
+            id: context.id,
+            position: getDropPosition(event),
+          })
+        }}
+        onDrop={(event) => {
+          if (!open || dragState?.type !== "context" || dragState.id === context.id) return
+          event.preventDefault()
+          event.stopPropagation()
+          onReorderContext(dragState.id, context.id, getDropPosition(event), effectiveGroupId)
+          clearDragState()
+        }}
+        onDragEnd={clearDragState}
         sx={{
           position: "relative",
           minWidth: 0,
           mb: 0.25,
+          opacity: isDragging ? 0.5 : 1,
+          borderTop: 2,
+          borderBottom: 2,
+          borderTopColor: isDropBefore ? "primary.main" : "transparent",
+          borderBottomColor: isDropAfter ? "primary.main" : "transparent",
           "& .ctx-actions": { opacity: 0, transition: "opacity 120ms ease" },
           "&:hover .ctx-actions, &:focus-within .ctx-actions": { opacity: 1 },
         }}
@@ -340,16 +411,38 @@ export default function AppSidebar({
           <Typography variant="overline" color="text.secondary">
             Projects
           </Typography>
-          <Tooltip title="New group">
-            <IconButton
-              size="small"
-              aria-label="Create group"
-              onClick={onCreateGroup}
-              sx={{ width: 28, height: 28 }}
-            >
-              <CreateNewFolderOutlinedIcon sx={{ fontSize: 17 }} />
-            </IconButton>
-          </Tooltip>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.25 }}>
+            {groups.length > 0 && (
+              <Tooltip title={anyGroupExpanded ? "Collapse all groups" : "Expand all groups"}>
+                <IconButton
+                  size="small"
+                  aria-label={anyGroupExpanded ? "Collapse all groups" : "Expand all groups"}
+                  onClick={() => {
+                    const nextExpanded = !anyGroupExpanded
+                    onSetAllGroupsExpanded(nextExpanded)
+                    setUngroupedExpanded(nextExpanded)
+                  }}
+                  sx={{ width: 28, height: 28 }}
+                >
+                  {anyGroupExpanded ? (
+                    <UnfoldLessIcon sx={{ fontSize: 17 }} />
+                  ) : (
+                    <UnfoldMoreIcon sx={{ fontSize: 17 }} />
+                  )}
+                </IconButton>
+              </Tooltip>
+            )}
+            <Tooltip title="New group">
+              <IconButton
+                size="small"
+                aria-label="Create group"
+                onClick={onCreateGroup}
+                sx={{ width: 28, height: 28 }}
+              >
+                <CreateNewFolderOutlinedIcon sx={{ fontSize: 17 }} />
+              </IconButton>
+            </Tooltip>
+          </Box>
         </Box>
       )}
 
@@ -362,13 +455,63 @@ export default function AppSidebar({
               const items = filteredContexts.filter((context) => context.groupId === group.id)
               if (searchValue.trim() && items.length === 0) return null
               const isExpanded = expandedGroups[group.id] ?? true
+              const isGroupDragging = dragState?.type === "group" && dragState.id === group.id
+              const isGroupDropBefore =
+                dropTarget?.type === "group" &&
+                dropTarget.id === group.id &&
+                dropTarget.position === "before"
+              const isGroupDropAfter =
+                dropTarget?.type === "group" &&
+                dropTarget.id === group.id &&
+                dropTarget.position === "after"
+              const isContextDropOnGroup =
+                dropTarget?.type === "group-container" && dropTarget.id === group.id
 
               return (
                 <Box key={group.id} sx={{ mb: 1 }}>
                   <Box
+                    draggable
+                    onDragStart={(event) => {
+                      event.dataTransfer.effectAllowed = "move"
+                      event.dataTransfer.setData("text/plain", group.id)
+                      setDragState({ type: "group", id: group.id })
+                    }}
+                    onDragOver={(event) => {
+                      if (!dragState) return
+                      if (dragState.type === "group" && dragState.id !== group.id) {
+                        event.preventDefault()
+                        event.dataTransfer.dropEffect = "move"
+                        setDropTarget({
+                          type: "group",
+                          id: group.id,
+                          position: getDropPosition(event),
+                        })
+                      } else if (dragState.type === "context") {
+                        event.preventDefault()
+                        event.dataTransfer.dropEffect = "move"
+                        setDropTarget({ type: "group-container", id: group.id })
+                      }
+                    }}
+                    onDrop={(event) => {
+                      if (!dragState) return
+                      event.preventDefault()
+                      if (dragState.type === "group" && dragState.id !== group.id) {
+                        onReorderGroups(dragState.id, group.id, getDropPosition(event))
+                      } else if (dragState.type === "context") {
+                        onMoveContextToGroup(dragState.id, group.id)
+                      }
+                      clearDragState()
+                    }}
+                    onDragEnd={clearDragState}
                     sx={{
                       display: "flex",
                       alignItems: "center",
+                      opacity: isGroupDragging ? 0.5 : 1,
+                      bgcolor: isContextDropOnGroup ? "action.hover" : undefined,
+                      borderTop: 2,
+                      borderBottom: 2,
+                      borderTopColor: isGroupDropBefore ? "primary.main" : "transparent",
+                      borderBottomColor: isGroupDropAfter ? "primary.main" : "transparent",
                       "& .group-actions": { opacity: 0, transition: "opacity 120ms ease" },
                       "&:hover .group-actions, &:focus-within .group-actions": { opacity: 1 },
                     }}
@@ -423,7 +566,28 @@ export default function AppSidebar({
                 <Box sx={{ mb: 1 }}>
                   <ListItemButton
                     onClick={() => setUngroupedExpanded((previous) => !previous)}
-                    sx={{ py: 0.35, px: 1, minHeight: 28, flex: 1 }}
+                    onDragOver={(event) => {
+                      if (dragState?.type !== "context") return
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = "move"
+                      setDropTarget({ type: "group-container", id: "" })
+                    }}
+                    onDrop={(event) => {
+                      if (dragState?.type !== "context") return
+                      event.preventDefault()
+                      onMoveContextToGroup(dragState.id, "")
+                      clearDragState()
+                    }}
+                    sx={{
+                      py: 0.35,
+                      px: 1,
+                      minHeight: 28,
+                      flex: 1,
+                      bgcolor:
+                        dropTarget?.type === "group-container" && dropTarget.id === ""
+                          ? "action.hover"
+                          : undefined,
+                    }}
                   >
                     <Typography variant="overline" color="text.secondary" noWrap sx={{ flex: 1 }}>
                       Ungrouped ({ungroupedContexts.length})

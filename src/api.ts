@@ -29,6 +29,12 @@ export const deleteGroup = (groupId: string) => invoke<WorkbenchConfig>("delete_
 export const assignContextGroup = (contextId: string, groupId: string) =>
   invoke<WorkbenchConfig>("assign_context_group", { contextId, groupId })
 
+export const reorderGroups = (groupIds: string[]) =>
+  invoke<WorkbenchConfig>("reorder_groups", { groupIds })
+
+export const reorderContexts = (contextIds: string[]) =>
+  invoke<WorkbenchConfig>("reorder_contexts", { contextIds })
+
 export const setContextTrusted = (contextId: string, trusted: boolean) =>
   invoke<WorkbenchConfig>("set_context_trusted", { contextId, trusted })
 

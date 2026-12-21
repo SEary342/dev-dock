@@ -14,11 +14,19 @@ import {
   openRepositoryInVSCode,
   refreshRepositoryGit,
   renameGroup,
+  reorderContexts as reorderContextsApi,
+  reorderGroups as reorderGroupsApi,
   revealInFileManager,
   saveGlobalSettings,
   setContextTrusted,
 } from "./api"
-import { filterContexts, moveContextToGroup as moveContextToGroupInList } from "./appLogic"
+import {
+  filterContexts,
+  moveContextToGroup as moveContextToGroupInList,
+  moveContextToPosition,
+  reorderListById,
+  sortContextsByOrder,
+} from "./appLogic"
 import {
   AppOverlays,
   AppSidebar,
@@ -198,10 +206,13 @@ function App() {
         setScripts(libraryScripts)
         setSelectedScriptId(libraryScripts[0]?.id ?? "")
 
-        const discoveredContexts = mapDiscoveredRepositories(
-          await discoverRepositories(config.globalSettings.discoveryFolders),
-          config.contextAssignments,
-          config.trustedContextIds,
+        const discoveredContexts = sortContextsByOrder(
+          mapDiscoveredRepositories(
+            await discoverRepositories(config.globalSettings.discoveryFolders),
+            config.contextAssignments,
+            config.trustedContextIds,
+          ),
+          config.contextOrder ?? [],
         )
         if (!active) return
 
@@ -239,10 +250,13 @@ function App() {
           .map((context) => [context.id, context.groupId]),
       )
 
-      const discoveredContexts = mapDiscoveredRepositories(
-        await discoverRepositories(globalSettings.discoveryFolders),
-        contextAssignments,
-        contexts.filter((context) => context.trusted).map((context) => context.id),
+      const discoveredContexts = sortContextsByOrder(
+        mapDiscoveredRepositories(
+          await discoverRepositories(globalSettings.discoveryFolders),
+          contextAssignments,
+          contexts.filter((context) => context.trusted).map((context) => context.id),
+        ),
+        contexts.map((context) => context.id),
       )
 
       setContexts(discoveredContexts)
@@ -333,6 +347,50 @@ function App() {
         setContextMenu(null)
       })
       .catch((error) => reportBackendError("assign repository group", error))
+  }
+
+  const handleReorderGroups = (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after",
+  ) => {
+    const nextGroups = reorderListById(groups, draggedId, targetId, position)
+    if (nextGroups === groups) return
+    setGroups(nextGroups)
+    void reorderGroupsApi(nextGroups.map((group) => group.id)).catch((error) =>
+      reportBackendError("reorder groups", error),
+    )
+  }
+
+  const handleReorderContext = (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after",
+    targetGroupId: string,
+  ) => {
+    const draggedContext = contexts.find((context) => context.id === draggedId)
+    if (!draggedContext) return
+
+    const nextContexts = moveContextToPosition(
+      contexts,
+      draggedId,
+      targetId,
+      position,
+      targetGroupId,
+    )
+    setContexts(nextContexts)
+    if (targetGroupId) {
+      setExpandedGroups((previous) => ({ ...previous, [targetGroupId]: true }))
+    }
+
+    void reorderContextsApi(nextContexts.map((context) => context.id)).catch((error) =>
+      reportBackendError("reorder repositories", error),
+    )
+    if (draggedContext.groupId !== targetGroupId) {
+      void assignContextGroup(draggedId, targetGroupId).catch((error) =>
+        reportBackendError("assign repository group", error),
+      )
+    }
   }
 
   const updateContextTrust = (contextId: string, trusted: boolean) => {
@@ -441,10 +499,16 @@ function App() {
             [groupId]: !(previous[groupId] ?? true),
           }))
         }
+        onSetAllGroupsExpanded={(expanded) =>
+          setExpandedGroups(Object.fromEntries(groups.map((group) => [group.id, expanded])))
+        }
         onOpenGroupMenu={(anchorEl, group) => setGroupMenu({ anchorEl, group })}
+        onReorderGroups={handleReorderGroups}
         onSelectContext={selectContext}
         onOpenContext={(context) => void openContextInVSCode(context)}
         onOpenContextMenu={(anchorEl, context) => setContextMenu({ anchorEl, context })}
+        onMoveContextToGroup={moveContextToGroup}
+        onReorderContext={handleReorderContext}
         onSetActiveArea={setActiveArea}
       />
 

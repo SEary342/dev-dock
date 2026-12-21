@@ -29,10 +29,19 @@ export type AppSidebarProps = {
   onSearchChange: (value: string) => void
   onCreateGroup: () => void
   onToggleGroup: (groupId: string) => void
+  onSetAllGroupsExpanded: (expanded: boolean) => void
   onOpenGroupMenu: (anchorEl: HTMLElement, group: ContextGroup) => void
+  onReorderGroups: (draggedId: string, targetId: string, position: "before" | "after") => void
   onSelectContext: (contextId: string) => void
   onOpenContext: (context: WorkingContext) => void
   onOpenContextMenu: (anchorEl: HTMLElement, context: WorkingContext) => void
+  onMoveContextToGroup: (contextId: string, groupId: string) => void
+  onReorderContext: (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after",
+    targetGroupId: string,
+  ) => void
   onSetActiveArea: (area: ActiveArea) => void
 }
 

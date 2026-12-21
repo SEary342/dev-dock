@@ -23,6 +23,8 @@ pub fn run() {
             config::rename_group,
             config::delete_group,
             config::assign_context_group,
+            config::reorder_groups,
+            config::reorder_contexts,
             config::set_context_trusted,
             config::register_operation,
             config::remove_operation,

@@ -66,6 +66,8 @@ pub struct WorkbenchConfig {
     pub context_assignments: HashMap<String, String>,
     #[serde(default)]
     pub trusted_context_ids: Vec<String>,
+    #[serde(default)]
+    pub context_order: Vec<String>,
     pub operations: Vec<Value>,
     pub operation_presets: Vec<Value>,
     pub context_env_overrides: Vec<ContextEnvironmentOverrides>,
@@ -84,6 +86,7 @@ impl Default for WorkbenchConfig {
             groups: Vec::new(),
             context_assignments: HashMap::new(),
             trusted_context_ids: Vec::new(),
+            context_order: Vec::new(),
             operations: Vec::new(),
             operation_presets: Vec::new(),
             context_env_overrides: Vec::new(),
@@ -175,6 +178,55 @@ pub fn assign_context_group<R: tauri::Runtime>(
     group_id: String,
 ) -> Result<WorkbenchConfig, String> {
     assign_context_group_at_path(&config_path(&app)?, context_id, group_id)
+}
+
+#[tauri::command]
+pub fn reorder_groups<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    group_ids: Vec<String>,
+) -> Result<WorkbenchConfig, String> {
+    reorder_groups_at_path(&config_path(&app)?, &group_ids)
+}
+
+#[tauri::command]
+pub fn reorder_contexts<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    context_ids: Vec<String>,
+) -> Result<WorkbenchConfig, String> {
+    reorder_contexts_at_path(&config_path(&app)?, context_ids)
+}
+
+fn reorder_groups_at_path(path: &Path, group_ids: &[String]) -> Result<WorkbenchConfig, String> {
+    let mut config = load_config_from_path(path)?;
+    let mut remaining = std::mem::take(&mut config.groups);
+    let mut reordered = Vec::with_capacity(remaining.len());
+
+    for id in group_ids {
+        if let Some(index) = remaining.iter().position(|group| &group.id == id) {
+            reordered.push(remaining.remove(index));
+        }
+    }
+    reordered.extend(remaining);
+    config.groups = reordered;
+
+    save_config_to_path(path, &config)?;
+    Ok(config)
+}
+
+fn reorder_contexts_at_path(
+    path: &Path,
+    context_ids: Vec<String>,
+) -> Result<WorkbenchConfig, String> {
+    let mut config = load_config_from_path(path)?;
+    let mut deduplicated = Vec::with_capacity(context_ids.len());
+    for id in context_ids {
+        if !deduplicated.contains(&id) {
+            deduplicated.push(id);
+        }
+    }
+    config.context_order = deduplicated;
+    save_config_to_path(path, &config)?;
+    Ok(config)
 }
 
 fn delete_group_from_path(path: &Path, group_id: &str) -> Result<WorkbenchConfig, String> {
@@ -613,6 +665,60 @@ mod tests {
         assert!(error.contains("Unknown group: missing"));
         let reloaded = load_config_from_path(&path).unwrap();
         assert!(reloaded.context_assignments.is_empty());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn reorders_groups_and_preserves_unlisted_groups() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        let mut config = WorkbenchConfig::default();
+        for (id, name) in [("g1", "One"), ("g2", "Two"), ("g3", "Three")] {
+            config.groups.push(ContextGroup {
+                id: id.to_string(),
+                name: name.to_string(),
+                unknown: Map::new(),
+            });
+        }
+        save_config_to_path(&path, &config).unwrap();
+
+        let updated = reorder_groups_at_path(
+            &path,
+            &["g3".to_string(), "missing".to_string(), "g1".to_string()],
+        )
+        .unwrap();
+
+        let ids: Vec<&str> = updated.groups.iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, vec!["g3", "g1", "g2"]);
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn persists_deduplicated_context_order() {
+        let directory = test_config_path();
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(CONFIG_FILE_NAME);
+        save_config_to_path(&path, &WorkbenchConfig::default()).unwrap();
+
+        let updated = reorder_contexts_at_path(
+            &path,
+            vec![
+                "/repo/b".to_string(),
+                "/repo/a".to_string(),
+                "/repo/b".to_string(),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(
+            updated.context_order,
+            vec!["/repo/b".to_string(), "/repo/a".to_string()]
+        );
+        let reloaded = load_config_from_path(&path).unwrap();
+        assert_eq!(reloaded.context_order, updated.context_order);
 
         fs::remove_dir_all(directory).unwrap();
     }
