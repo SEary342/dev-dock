@@ -30,6 +30,7 @@ pub enum DiscoveryOrigin {
     PyprojectNox,
     Makefile,
     Justfile,
+    ShellScript,
 }
 
 impl DiscoveryOrigin {
@@ -40,6 +41,7 @@ impl DiscoveryOrigin {
             Self::PyprojectNox => "noxfile.py",
             Self::Makefile => "Makefile",
             Self::Justfile => "justfile",
+            Self::ShellScript => "shell script",
         }
     }
 }
@@ -54,6 +56,7 @@ pub fn discover_local_scripts(repo: Repo) -> Result<Vec<Script>, String> {
     scripts.extend(discover_nox_scripts(repo_path, &repo.name)?);
     scripts.extend(discover_make_scripts(repo_path, &repo.name)?);
     scripts.extend(discover_just_scripts(repo_path, &repo.name)?);
+    scripts.extend(discover_shell_scripts(repo_path, &repo.name)?);
 
     scripts.sort_by(|left, right| {
         left.origin
@@ -334,6 +337,55 @@ fn discover_just_scripts(repo_path: &Path, repo_name: &str) -> Result<Vec<Script
         .collect())
 }
 
+fn discover_shell_scripts(repo_path: &Path, repo_name: &str) -> Result<Vec<Script>, String> {
+    let mut scripts = Vec::new();
+    let mut directories = vec![repo_path.to_path_buf()];
+    let scripts_directory = repo_path.join("scripts");
+    if scripts_directory.is_dir() {
+        directories.push(scripts_directory);
+    }
+
+    for directory in directories {
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| format!("Could not read {}: {error}", directory.display()))?;
+        for entry in entries {
+            let entry = entry
+                .map_err(|error| format!("Could not read {}: {error}", directory.display()))?;
+            let path = entry.path();
+            if !path.is_file() || !is_shell_script(&path) {
+                continue;
+            }
+
+            let relative_path = path.strip_prefix(repo_path).map_err(|error| {
+                format!(
+                    "Could not make {} relative to {}: {error}",
+                    path.display(),
+                    repo_path.display()
+                )
+            })?;
+            let relative_path = relative_path.to_string_lossy();
+            scripts.push(build_script_with_config_file(
+                repo_path,
+                repo_name,
+                DiscoveryOrigin::ShellScript,
+                &relative_path,
+                "Shell script",
+                &format!("bash {relative_path}"),
+                &relative_path,
+            ));
+        }
+    }
+
+    Ok(scripts)
+}
+
+fn is_shell_script(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|extension| extension.to_str()),
+        Some("sh" | "bash")
+    )
+}
+
 fn parse_just_targets(contents: &str) -> Vec<String> {
     parse_targets(contents, TargetSyntax::Just)
 }
@@ -390,8 +442,28 @@ fn build_script(
     description: &str,
     command_preview: &str,
 ) -> Script {
+    let config_file = origin.config_file();
+    build_script_with_config_file(
+        repo_path,
+        repo_name,
+        origin,
+        task_name,
+        description,
+        command_preview,
+        config_file,
+    )
+}
+
+fn build_script_with_config_file(
+    repo_path: &Path,
+    repo_name: &str,
+    origin: DiscoveryOrigin,
+    task_name: &str,
+    description: &str,
+    command_preview: &str,
+    config_file: &str,
+) -> Script {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let config_file = origin.config_file().to_string();
     repo_path.hash(&mut hasher);
     config_file.hash(&mut hasher);
     task_name.hash(&mut hasher);
@@ -402,7 +474,7 @@ fn build_script(
         task_name: task_name.to_string(),
         description: description.to_string(),
         command_preview: command_preview.to_string(),
-        config_file,
+        config_file: config_file.to_string(),
         repository: repo_name.to_string(),
     }
 }
@@ -577,6 +649,40 @@ NoxKitEngine(project).register_sessions()
                 matches!(script.origin, DiscoveryOrigin::Justfile) && script.task_name == "release"
             }),
             "{scripts:#?}"
+        );
+
+        fs::remove_dir_all(repo.path).unwrap();
+    }
+
+    #[test]
+    fn discovers_shell_scripts_at_repo_root_and_in_scripts_directory() {
+        let repo = test_repo();
+        let repo_path = Path::new(&repo.path);
+        fs::write(repo_path.join("build.sh"), "#!/bin/bash\n").unwrap();
+        fs::write(repo_path.join("release.bash"), "#!/bin/bash\n").unwrap();
+        fs::write(repo_path.join("ignored.py"), "print('ignored')\n").unwrap();
+        fs::create_dir(repo_path.join("scripts")).unwrap();
+        fs::write(repo_path.join("scripts/ignored.zsh"), "#!/bin/zsh\n").unwrap();
+        fs::create_dir(repo_path.join("scripts/nested")).unwrap();
+        fs::write(repo_path.join("scripts/nested/ignored.sh"), "#!/bin/bash\n").unwrap();
+
+        let scripts = discover_local_scripts(repo.clone()).unwrap();
+        let shell_scripts = scripts
+            .iter()
+            .filter(|script| matches!(script.origin, DiscoveryOrigin::ShellScript))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            shell_scripts
+                .iter()
+                .map(|script| script.task_name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["build.sh", "release.bash"]
+        );
+        assert!(
+            shell_scripts
+                .iter()
+                .all(|script| script.config_file == script.task_name)
         );
 
         fs::remove_dir_all(repo.path).unwrap();

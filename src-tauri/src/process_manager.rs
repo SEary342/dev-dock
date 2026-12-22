@@ -729,6 +729,7 @@ fn build_discovered_plan(
         ),
         "makefile" => ("make", vec![task.to_string()]),
         "justfile" => ("just", vec![task.to_string()]),
+        "shell-script" => ("bash", vec![task.to_string()]),
         _ => return Err(format!("Unsupported discovery origin: {origin}")),
     };
 

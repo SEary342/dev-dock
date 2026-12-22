@@ -34,6 +34,8 @@ function formatDiscoveredCommand(
       return `make ${task}`
     case "justfile":
       return `just ${task}`
+    case "shell-script":
+      return `bash ${task}`
     default:
       return task
   }

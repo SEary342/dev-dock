@@ -169,7 +169,9 @@ export const mapDiscoveredScripts = (scripts: DiscoveredScript[]): Operation[] =
           : script.taskName.match(/dev|serve|start|watch/i)
             ? "Dev"
             : "Quality"
-        : script.origin === "makefile" || script.origin === "justfile"
+        : script.origin === "makefile" ||
+            script.origin === "justfile" ||
+            script.origin === "shell-script"
           ? "Dev"
           : "Quality",
     description: script.description,

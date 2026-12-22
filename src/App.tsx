@@ -1,18 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { Box } from "@mui/material"
 import {
   assignContextGroup,
   createLibraryScript,
   createGroup,
   deleteGroup as deleteGroupApi,
-  discoverLocalScripts,
-  discoverRepositories,
-  inspectRepositoryDetails,
-  listLibraryScripts,
-  loadCachedRepositories,
-  loadWorkbenchConfig,
-  mapDiscoveredRepositories,
-  mapDiscoveredScripts,
   openRepositoryInVSCode,
   refreshRepositoryGit,
   renameGroup,
@@ -27,7 +19,6 @@ import {
   moveContextToGroup as moveContextToGroupInList,
   moveContextToPosition,
   reorderListById,
-  sortContextsByOrder,
 } from "./appLogic"
 import {
   AppOverlays,
@@ -43,6 +34,7 @@ import {
 } from "./components/ProjectCheckPipelineDesigner"
 import { useProcessRuns } from "./hooks/useProcessRuns"
 import { useOperationActions } from "./hooks/useOperationActions"
+import { useWorkbenchDiscovery } from "./hooks/useWorkbenchDiscovery"
 import type {
   ContextGroup,
   GlobalSettings,
@@ -83,7 +75,6 @@ function App() {
   const [groups, setGroups] = useState<ContextGroup[]>([])
   const [contexts, setContexts] = useState<WorkingContext[]>([])
   const [activeContextId, setActiveContextId] = useState("")
-  const [refreshingRepositories, setRefreshingRepositories] = useState(false)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
   const [groupDialog, setGroupDialog] = useState<
     { mode: "create" } | { mode: "rename"; group: ContextGroup } | null
@@ -159,197 +150,22 @@ function App() {
     [contexts, searchValue],
   )
 
-  const mergeDiscoveredOperationsForRepo = useCallback(
-    (
-      existingOperations: Operation[],
-      repoName: string,
-      discoveredOperations: Operation[],
-      replaceAllDiscovered = false,
-    ) => {
-      const savedById = new Map(
-        existingOperations
-          .filter((operation) => operation.source === "discovered")
-          .map((operation) => [operation.id, operation]),
-      )
-
-      const retained = replaceAllDiscovered
-        ? existingOperations.filter((operation) => operation.source !== "discovered")
-        : existingOperations.filter(
-            (operation) => operation.source !== "discovered" || operation.ownerRepo !== repoName,
-          )
-
-      return [
-        ...retained,
-        ...discoveredOperations.map((operation) => ({
-          ...operation,
-          hidden: savedById.get(operation.id)?.hidden,
-        })),
-      ]
-    },
-    [],
-  )
-
-  const hydrateContextJit = useCallback(
-    (context: WorkingContext, options?: { forceDetails?: boolean; replaceAllDiscovered?: boolean }) => {
-      void discoverLocalScripts(context)
-        .then((scripts) => {
-          const mapped = mapDiscoveredScripts(scripts)
-          setOperations((current) =>
-            mergeDiscoveredOperationsForRepo(
-              current,
-              context.repoName,
-              mapped,
-              options?.replaceAllDiscovered ?? false,
-            ),
-          )
-        })
-        .catch(() => {
-          // Non-fatal: repository may not have local scripts or may have moved.
-        })
-
-      if (options?.forceDetails || context.repoTypes.length === 0) {
-        void inspectRepositoryDetails(context.path)
-          .then((details) => {
-            setContexts((previous) =>
-              previous.map((item) =>
-                item.id === context.id
-                  ? {
-                      ...item,
-                      repoTypes: details.repoTypes,
-                      fileTypes: details.fileTypes,
-                      tags: details.repoTypes.map((repoType) => repoType.toLowerCase()),
-                    }
-                  : item,
-              ),
-            )
-          })
-          .catch(() => {
-            // Non-fatal: details can be inspected on next selection or refresh.
-          })
-      }
-    },
-    [mergeDiscoveredOperationsForRepo],
-  )
-
-  useEffect(() => {
-    let active = true
-
-    const loadWorkbench = async () => {
-      setRefreshingRepositories(true)
-      try {
-        const config = await loadWorkbenchConfig()
-        if (!active) return
-
-        setGlobalSettings(config.globalSettings)
-        setGroups(config.groups)
-        if (config.operations.length > 0) setOperations(config.operations)
-
-        if (config.libraryScripts.length > 0) {
-          setScripts(config.libraryScripts)
-          setSelectedScriptId(config.libraryScripts[0].id)
-        }
-
-        const [libraryScripts, cachedRepositories] = await Promise.all([
-          listLibraryScripts(config.globalSettings.scriptLibraryPath),
-          loadCachedRepositories(config.globalSettings.discoveryFolders).catch(() => []),
-        ])
-        if (!active) return
-
-        setScripts(libraryScripts)
-        setSelectedScriptId(libraryScripts[0]?.id ?? "")
-
-        let initialSelectedId = ""
-        if (cachedRepositories.length > 0) {
-          const cachedContexts = sortContextsByOrder(
-            mapDiscoveredRepositories(
-              cachedRepositories,
-              config.contextAssignments,
-              config.trustedContextIds,
-            ),
-            config.contextOrder ?? [],
-          )
-          setContexts(cachedContexts)
-          const initialCached = cachedContexts[0]
-          if (initialCached) {
-            initialSelectedId = initialCached.id
-            setActiveContextId(initialCached.id)
-            setTrustPromptContextId(!initialCached.trusted ? initialCached.id : "")
-            hydrateContextJit(initialCached)
-          }
-        }
-
-        const discoveredContexts = sortContextsByOrder(
-          mapDiscoveredRepositories(
-            await discoverRepositories(config.globalSettings.discoveryFolders),
-            config.contextAssignments,
-            config.trustedContextIds,
-          ),
-          config.contextOrder ?? [],
-        )
-        if (!active) return
-
-        setContexts(discoveredContexts)
-        const nextActive =
-          discoveredContexts.find((context) => context.id === initialSelectedId) ??
-          discoveredContexts[0]
-        setActiveContextId(nextActive?.id ?? "")
-        setTrustPromptContextId(nextActive && !nextActive.trusted ? nextActive.id : "")
-
-        if (nextActive && nextActive.id !== initialSelectedId) {
-          hydrateContextJit(nextActive)
-        }
-      } catch (error) {
-        if (!active) return
-        const details = error instanceof Error ? error.message : String(error)
-        setOpenEditorError(`Could not load DevDock configuration: ${details}`)
-      } finally {
-        if (active) setRefreshingRepositories(false)
-      }
-    }
-
-    void loadWorkbench()
-
-    return () => {
-      active = false
-    }
-  }, [hydrateContextJit])
-
-  const refreshRepositories = async () => {
-    setRefreshingRepositories(true)
-
-    try {
-      const contextAssignments = Object.fromEntries(
-        contexts
-          .filter((context) => context.groupId)
-          .map((context) => [context.id, context.groupId]),
-      )
-
-      const discoveredContexts = sortContextsByOrder(
-        mapDiscoveredRepositories(
-          await discoverRepositories(globalSettings.discoveryFolders),
-          contextAssignments,
-          contexts.filter((context) => context.trusted).map((context) => context.id),
-        ),
-        contexts.map((context) => context.id),
-      )
-
-      setContexts(discoveredContexts)
-      const nextActive =
-        discoveredContexts.find((context) => context.id === activeContextId) ??
-        discoveredContexts[0]
-      setActiveContextId(nextActive?.id ?? "")
-
-      if (nextActive) {
-        hydrateContextJit(nextActive, { forceDetails: true, replaceAllDiscovered: true })
-      } else {
-        setOperations((current) => current.filter((operation) => operation.source !== "discovered"))
-      }
-    } catch (error) {
-      reportBackendError("refresh repository discovery", error)
-    } finally {
-      setRefreshingRepositories(false)
-    }
-  }
+  const { refreshingRepositories, hydrateContextJit, refreshRepositories } =
+    useWorkbenchDiscovery({
+      contexts,
+      activeContextId,
+      globalSettings,
+      setContexts,
+      setActiveContextId,
+      setGroups,
+      setOperations,
+      setScripts,
+      setSelectedScriptId,
+      setGlobalSettings,
+      setTrustPromptContextId,
+      setOpenEditorError,
+      reportBackendError,
+    })
 
   const updateGlobalSettings = (settings: GlobalSettings) => {
     setGlobalSettings(settings)

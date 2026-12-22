@@ -65,6 +65,7 @@ export type DiscoveryOrigin =
   | "pyproject-taskipy"
   | "makefile"
   | "justfile"
+  | "shell-script"
 
 export type AdHocKind = "command" | "python" | "shell"
 
