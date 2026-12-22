@@ -349,19 +349,21 @@ fn build_repositories(paths: Vec<PathBuf>, include_details: bool) -> Result<Vec<
 
     std::thread::scope(|scope| {
         for _ in 0..worker_count {
-            scope.spawn(|| loop {
-                let next_path = {
-                    let mut guard = queue.lock().expect("repository queue mutex poisoned");
-                    guard.next()
-                };
-                let Some(path) = next_path else {
-                    break;
-                };
-                let repo = build_repository_with_details(path, include_details);
-                results
-                    .lock()
-                    .expect("repository results mutex poisoned")
-                    .push(repo);
+            scope.spawn(|| {
+                loop {
+                    let next_path = {
+                        let mut guard = queue.lock().expect("repository queue mutex poisoned");
+                        guard.next()
+                    };
+                    let Some(path) = next_path else {
+                        break;
+                    };
+                    let repo = build_repository_with_details(path, include_details);
+                    results
+                        .lock()
+                        .expect("repository results mutex poisoned")
+                        .push(repo);
+                }
             });
         }
     });
@@ -1016,7 +1018,8 @@ mod tests {
         assert_eq!(details.file_types.get("TypeScript"), Some(&50.0));
 
         // Cached load and subsequent discovery both include the cached details.
-        let cached = load_cached_repositories(app.handle().clone(), vec![root_str.clone()]).unwrap();
+        let cached =
+            load_cached_repositories(app.handle().clone(), vec![root_str.clone()]).unwrap();
         assert_eq!(cached.len(), 1);
         assert_eq!(cached[0].repo_types, vec!["Node"]);
 
