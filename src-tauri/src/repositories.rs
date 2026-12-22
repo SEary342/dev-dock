@@ -10,6 +10,9 @@ use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
+const DISCOVERY_CACHE_VERSION: u32 = 1;
+const DISCOVERY_CACHE_FILE_NAME: &str = "discovery-cache.json";
+
 const PRUNED_DIRECTORY_NAMES: &[&str] = &[
     ".cache",
     ".git",
@@ -45,6 +48,23 @@ pub struct Repo {
     pub file_types: BTreeMap<String, f64>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoDetails {
+    pub repo_types: Vec<String>,
+    pub file_types: BTreeMap<String, f64>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiscoveryCache {
+    version: u32,
+    #[serde(default)]
+    roots: BTreeMap<String, Vec<Repo>>,
+    #[serde(default)]
+    details: BTreeMap<String, RepoDetails>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryGitMetadata {
@@ -62,9 +82,110 @@ pub fn discover_repositories<R: tauri::Runtime>(
         .path()
         .home_dir()
         .map_err(|error| format!("Could not resolve home directory: {error}"))?;
-    let root = resolve_discovery_root(&root, &home)?;
+    let resolved_root = resolve_discovery_root(&root, &home)?;
+    let mut repositories = discover_fast(&resolved_root)?;
 
-    discover(&root)
+    if let Ok(cache_path) = discovery_cache_path(&app) {
+        let mut cache = load_discovery_cache(&cache_path);
+        for repo in &mut repositories {
+            if let Some(details) = cache.details.get(&repo.path) {
+                repo.repo_types = details.repo_types.clone();
+                repo.file_types = details.file_types.clone();
+            }
+        }
+        cache.roots.insert(
+            resolved_root.to_string_lossy().into_owned(),
+            repositories.clone(),
+        );
+        let _ = save_discovery_cache(&cache_path, &cache);
+    }
+
+    Ok(repositories)
+}
+
+#[tauri::command]
+pub fn load_cached_repositories<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    roots: Vec<String>,
+) -> Result<Vec<Repo>, String> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|error| format!("Could not resolve home directory: {error}"))?;
+    let cache_path = discovery_cache_path(&app)?;
+    let cache = load_discovery_cache(&cache_path);
+
+    let mut by_path = BTreeMap::<String, Repo>::new();
+    for raw_root in roots {
+        let Ok(resolved_root) = resolve_discovery_root(&raw_root, &home) else {
+            continue;
+        };
+        let key = resolved_root.to_string_lossy().into_owned();
+        let Some(cached_repos) = cache.roots.get(&key) else {
+            continue;
+        };
+        for repo in cached_repos {
+            if !Path::new(&repo.path).is_dir() {
+                continue;
+            }
+            let mut hydrated = repo.clone();
+            if let Some(details) = cache.details.get(&hydrated.path) {
+                hydrated.repo_types = details.repo_types.clone();
+                hydrated.file_types = details.file_types.clone();
+            }
+            by_path.insert(hydrated.path.clone(), hydrated);
+        }
+    }
+
+    Ok(by_path.into_values().collect())
+}
+
+#[tauri::command]
+pub fn inspect_repository_details<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    path: String,
+) -> Result<RepoDetails, String> {
+    let repo_path = PathBuf::from(&path);
+    if !repo_path.is_dir() {
+        return Err(format!(
+            "Repository directory does not exist: {}",
+            repo_path.display()
+        ));
+    }
+
+    let (repo_types, file_types) = std::thread::scope(|scope| {
+        let types_handle = scope.spawn(|| categorize_repository(&repo_path));
+        let files_handle = scope.spawn(|| categorize_files(&repo_path));
+        (
+            types_handle
+                .join()
+                .expect("repository type inspection panicked"),
+            files_handle
+                .join()
+                .expect("repository file inspection panicked"),
+        )
+    });
+
+    let details = RepoDetails {
+        repo_types,
+        file_types,
+    };
+
+    if let Ok(cache_path) = discovery_cache_path(&app) {
+        let mut cache = load_discovery_cache(&cache_path);
+        cache.details.insert(path.clone(), details.clone());
+        for repos in cache.roots.values_mut() {
+            for repo in repos.iter_mut() {
+                if repo.path == path {
+                    repo.repo_types = details.repo_types.clone();
+                    repo.file_types = details.file_types.clone();
+                }
+            }
+        }
+        let _ = save_discovery_cache(&cache_path, &cache);
+    }
+
+    Ok(details)
 }
 
 #[tauri::command]
@@ -106,6 +227,14 @@ fn resolve_discovery_root(root: &str, home: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn discover(root: &Path) -> Result<Vec<Repo>, String> {
+    discover_with_details(root, true)
+}
+
+pub fn discover_fast(root: &Path) -> Result<Vec<Repo>, String> {
+    discover_with_details(root, false)
+}
+
+fn discover_with_details(root: &Path, include_details: bool) -> Result<Vec<Repo>, String> {
     if !root.is_dir() {
         return Err(format!(
             "Repository discovery root does not exist: {}",
@@ -113,13 +242,53 @@ pub fn discover(root: &Path) -> Result<Vec<Repo>, String> {
         ));
     }
 
-    let mut repositories = find_git_repos(root)
-        .into_iter()
-        .map(|path| build_repository(path))
-        .collect::<Result<Vec<_>, _>>()?;
-    repositories.sort_by(|left, right| left.path.cmp(&right.path));
+    build_repositories(find_git_repos(root), include_details)
+}
 
-    Ok(repositories)
+fn discovery_cache_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .or_else(|_| app.path().app_config_dir())
+        .map_err(|error| format!("Could not resolve cache directory: {error}"))?;
+    Ok(cache_dir.join(DISCOVERY_CACHE_FILE_NAME))
+}
+
+fn load_discovery_cache(path: &Path) -> DiscoveryCache {
+    let Ok(contents) = fs::read_to_string(path) else {
+        return DiscoveryCache {
+            version: DISCOVERY_CACHE_VERSION,
+            ..Default::default()
+        };
+    };
+
+    match serde_json::from_str::<DiscoveryCache>(&contents) {
+        Ok(cache) if cache.version == DISCOVERY_CACHE_VERSION => cache,
+        _ => DiscoveryCache {
+            version: DISCOVERY_CACHE_VERSION,
+            ..Default::default()
+        },
+    }
+}
+
+fn save_discovery_cache(path: &Path, cache: &DiscoveryCache) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            format!(
+                "Could not create discovery cache directory {}: {error}",
+                parent.display()
+            )
+        })?;
+    }
+
+    let serialized = serde_json::to_string(cache)
+        .map_err(|error| format!("Could not serialize discovery cache: {error}"))?;
+    fs::write(path, serialized).map_err(|error| {
+        format!(
+            "Could not write discovery cache {}: {error}",
+            path.display()
+        )
+    })
 }
 
 pub fn find_git_repos(root: &Path) -> Vec<PathBuf> {
@@ -165,9 +334,60 @@ pub fn find_git_repos(root: &Path) -> Vec<PathBuf> {
         .expect("repository discovery mutex poisoned")
 }
 
+fn build_repositories(paths: Vec<PathBuf>, include_details: bool) -> Result<Vec<Repo>, String> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let worker_count = std::thread::available_parallelism()
+        .map(|count| count.get().min(8))
+        .unwrap_or(4)
+        .min(paths.len());
+
+    let queue = Mutex::new(paths.into_iter());
+    let results = Mutex::new(Vec::new());
+
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|| loop {
+                let next_path = {
+                    let mut guard = queue.lock().expect("repository queue mutex poisoned");
+                    guard.next()
+                };
+                let Some(path) = next_path else {
+                    break;
+                };
+                let repo = build_repository_with_details(path, include_details);
+                results
+                    .lock()
+                    .expect("repository results mutex poisoned")
+                    .push(repo);
+            });
+        }
+    });
+
+    let mut repositories = results
+        .into_inner()
+        .expect("repository results mutex poisoned")
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    repositories.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(repositories)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn build_repository(path: PathBuf) -> Result<Repo, String> {
+    build_repository_with_details(path, true)
+}
+
+fn build_repository_with_details(path: PathBuf, include_details: bool) -> Result<Repo, String> {
     let name = repository_name(&path);
     let git_metadata = read_git_metadata(&path)?;
+    let (repo_types, file_types) = if include_details {
+        (categorize_repository(&path), categorize_files(&path))
+    } else {
+        (Vec::new(), BTreeMap::new())
+    };
 
     Ok(Repo {
         path: path.to_string_lossy().into_owned(),
@@ -175,8 +395,8 @@ fn build_repository(path: PathBuf) -> Result<Repo, String> {
         branch: git_metadata.branch,
         common_git_dir: git_metadata.common_git_dir,
         is_worktree: git_metadata.is_worktree,
-        repo_types: categorize_repository(&path),
-        file_types: categorize_files(&path),
+        repo_types,
+        file_types,
     })
 }
 
@@ -186,7 +406,31 @@ struct GitMetadata {
     is_worktree: bool,
 }
 
+fn try_read_git_metadata_fast(repo_path: &Path) -> Option<GitMetadata> {
+    let dot_git = repo_path.join(".git");
+    if !dot_git.is_dir() || dot_git.join("commondir").exists() {
+        return None;
+    }
+
+    let head = fs::read_to_string(dot_git.join("HEAD")).ok()?;
+    let branch = head.trim().strip_prefix("ref: refs/heads/")?.trim();
+    if branch.is_empty() {
+        return None;
+    }
+
+    let common_git_dir = fs::canonicalize(&dot_git).ok()?;
+    Some(GitMetadata {
+        branch: branch.to_string(),
+        common_git_dir: common_git_dir.to_string_lossy().into_owned(),
+        is_worktree: false,
+    })
+}
+
 fn read_git_metadata(repo_path: &Path) -> Result<GitMetadata, String> {
+    if let Some(fast) = try_read_git_metadata_fast(repo_path) {
+        return Ok(fast);
+    }
+
     let git_dir = git_path(repo_path, &["rev-parse", "--git-dir"])?;
     let common_git_dir = git_path(repo_path, &["rev-parse", "--git-common-dir"])?;
     let branch = match git_output(repo_path, &["symbolic-ref", "--quiet", "--short", "HEAD"]) {
@@ -578,6 +822,7 @@ mod tests {
         run_git(&repo, &["checkout", "--quiet", "-b", "main"]);
         run_git(&repo, &["config", "user.email", "test@example.com"]);
         run_git(&repo, &["config", "user.name", "Test User"]);
+        run_git(&repo, &["config", "commit.gpgsign", "false"]);
         fs::write(repo.join("README.md"), "test").unwrap();
         run_git(&repo, &["add", "README.md"]);
         run_git(&repo, &["commit", "--quiet", "-m", "Initial commit"]);
@@ -723,6 +968,63 @@ mod tests {
         assert_eq!(file_types.len(), 1);
 
         fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
+    fn fast_discovery_defers_repo_details_and_reads_head_directly() {
+        let root = test_directory();
+        let repo = root.join("alpha");
+        fs::create_dir_all(&repo).unwrap();
+        fs::write(repo.join("Cargo.toml"), "").unwrap();
+        fs::write(repo.join("main.rs"), "").unwrap();
+        run_git(&repo, &["init", "--quiet"]);
+        run_git(&repo, &["checkout", "--quiet", "-b", "feature/fast"]);
+
+        let repositories = discover_fast(&root).unwrap();
+
+        assert_eq!(repositories.len(), 1);
+        assert_eq!(repositories[0].branch, "feature/fast");
+        assert!(!repositories[0].is_worktree);
+        assert!(repositories[0].repo_types.is_empty());
+        assert!(repositories[0].file_types.is_empty());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn caches_fast_discovery_and_jit_repository_details() {
+        let app = tauri::test::mock_app();
+        let root = test_directory();
+        let repo = root.join("cached-repo");
+        fs::create_dir_all(&repo).unwrap();
+        fs::write(repo.join("package.json"), "{}").unwrap();
+        fs::write(repo.join("index.ts"), "").unwrap();
+        run_git(&repo, &["init", "--quiet"]);
+        run_git(&repo, &["checkout", "--quiet", "-b", "main"]);
+
+        let root_str = root.to_string_lossy().into_owned();
+        let repo_str = repo.to_string_lossy().into_owned();
+
+        // Cold discovery returns empty details.
+        let initial = discover_repositories(app.handle().clone(), root_str.clone()).unwrap();
+        assert_eq!(initial.len(), 1);
+        assert!(initial[0].repo_types.is_empty());
+
+        // JIT inspection computes details and updates the cache.
+        let details = inspect_repository_details(app.handle().clone(), repo_str.clone()).unwrap();
+        assert_eq!(details.repo_types, vec!["Node"]);
+        assert_eq!(details.file_types.get("TypeScript"), Some(&50.0));
+
+        // Cached load and subsequent discovery both include the cached details.
+        let cached = load_cached_repositories(app.handle().clone(), vec![root_str.clone()]).unwrap();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].repo_types, vec!["Node"]);
+
+        let refreshed = discover_repositories(app.handle().clone(), root_str).unwrap();
+        assert_eq!(refreshed[0].repo_types, vec!["Node"]);
+        assert_eq!(refreshed[0].file_types.get("JSON"), Some(&50.0));
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn run_git(repo: &Path, args: &[&str]) {

@@ -40,6 +40,8 @@ pub fn run() {
             process_manager::list_recent_runs,
             providers::resolve_provider_choices,
             repositories::discover_repositories,
+            repositories::load_cached_repositories,
+            repositories::inspect_repository_details,
             repositories::refresh_repository_git,
             script_discovery::discover_local_scripts,
             vscode::open_repository_in_vscode,

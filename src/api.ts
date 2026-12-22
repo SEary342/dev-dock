@@ -9,6 +9,7 @@ import type {
   OperationArgValue,
   ProcessEvent,
   RecentRun,
+  RepositoryDetails,
   RepositoryGitMetadata,
   WorkingContext,
   WorkbenchConfig,
@@ -66,6 +67,12 @@ export const discoverRepositories = async (
       ),
     )
   ).flat()
+
+export const loadCachedRepositories = (discoveryFolders: string[]) =>
+  invoke<DiscoveredRepository[]>("load_cached_repositories", { roots: discoveryFolders })
+
+export const inspectRepositoryDetails = (path: string) =>
+  invoke<RepositoryDetails>("inspect_repository_details", { path })
 
 export const refreshRepositoryGit = (path: string) =>
   invoke<RepositoryGitMetadata>("refresh_repository_git", { path })

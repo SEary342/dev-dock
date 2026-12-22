@@ -74,10 +74,9 @@ fn discover_node_scripts(repo_path: &Path, repo_name: &str) -> Result<Vec<Script
         .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
     let package: Value = serde_json::from_str(&contents)
         .map_err(|error| format!("Could not parse {}: {error}", path.display()))?;
-    let scripts = package
-        .get("scripts")
-        .and_then(Value::as_object)
-        .ok_or_else(|| format!("{} does not contain a scripts object", path.display()))?;
+    let Some(scripts) = package.get("scripts").and_then(Value::as_object) else {
+        return Ok(Vec::new());
+    };
 
     Ok(scripts
         .iter()

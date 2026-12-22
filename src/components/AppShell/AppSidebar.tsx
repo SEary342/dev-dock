@@ -612,14 +612,37 @@ export default function AppSidebar({
           </List>
         )}
 
-        {open && filteredContexts.length === 0 && (
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{ display: "block", px: 1, py: 2 }}
-          >
-            No matching repositories or worktrees.
-          </Typography>
+        {open &&
+          filteredContexts.length === 0 &&
+          (refreshingRepositories && contexts.length === 0 ? (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                px: 1,
+                py: 2,
+                color: "text.secondary",
+              }}
+            >
+              <CircularProgress size={16} />
+              <Typography variant="caption" color="text.secondary">
+                Scanning repositories...
+              </Typography>
+            </Box>
+          ) : (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: "block", px: 1, py: 2 }}
+            >
+              No matching repositories or worktrees.
+            </Typography>
+          ))}
+        {!open && refreshingRepositories && contexts.length === 0 && (
+          <Box sx={{ display: "flex", justifyContent: "center", py: 1.5 }}>
+            <CircularProgress size={16} aria-label="Scanning repositories" />
+          </Box>
         )}
       </Box>
 
