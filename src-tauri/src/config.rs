@@ -377,31 +377,6 @@ pub fn save_context_env_overrides<R: tauri::Runtime>(
     Ok(config)
 }
 
-#[tauri::command]
-pub fn register_library_script<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    script: Value,
-) -> Result<WorkbenchConfig, String> {
-    let script_id = script
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "Library script is missing a string id".to_string())?
-        .to_string();
-    let path = config_path(&app)?;
-    let mut config = load_config_from_path(&path)?;
-    if let Some(existing) = config
-        .library_scripts
-        .iter_mut()
-        .find(|existing| existing.get("id").and_then(Value::as_str) == Some(&script_id))
-    {
-        *existing = script;
-    } else {
-        config.library_scripts.push(script);
-    }
-    save_config_to_path(&path, &config)?;
-    Ok(config)
-}
-
 pub(crate) fn config_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
