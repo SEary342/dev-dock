@@ -1,7 +1,8 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   Box,
   Button,
+  Chip,
   FormControlLabel,
   IconButton,
   List,
@@ -17,6 +18,7 @@ import AddIcon from "@mui/icons-material/Add"
 import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined"
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined"
 import { open } from "@tauri-apps/plugin-dialog"
+import { getAppVersion } from "../../api"
 import devdockLogo from "../../assets/devdock-logo.svg"
 import type { AppSettingsViewProps } from "./types"
 
@@ -26,6 +28,19 @@ export default function AppSettingsView({
   onPickerError,
 }: AppSettingsViewProps) {
   const [newFolder, setNewFolder] = useState("")
+  const [appVersion, setAppVersion] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void getAppVersion()
+      .then((version) => {
+        if (active) setAppVersion(version)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
 
   const addDiscoveryFolder = (event: React.FormEvent) => {
     event.preventDefault()
@@ -90,7 +105,17 @@ export default function AppSettingsView({
             }}
           />
           <Box>
-            <Typography variant="h6">DevDock Workbench</Typography>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <Typography variant="h6">DevDock Workbench</Typography>
+              {appVersion && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={`v${appVersion}`}
+                  sx={{ fontFamily: "monospace", height: 22 }}
+                />
+              )}
+            </Box>
             <Typography variant="body2" color="text.secondary">
               Local-first desktop workbench for Git repositories and worktrees, with reusable
               scripts from the Script Library and managed PTY execution.

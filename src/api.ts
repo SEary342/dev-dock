@@ -17,6 +17,8 @@ import type {
 
 export const loadWorkbenchConfig = () => invoke<WorkbenchConfig>("load_workbench_config")
 
+export const getAppVersion = () => invoke<string>("get_app_version")
+
 export const saveGlobalSettings = (settings: GlobalSettings) =>
   invoke<WorkbenchConfig>("save_global_settings", { settings })
 

@@ -1,6 +1,6 @@
 {
   "name": "dev-dock",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,8 @@
     "test": "vp test",
     "tauri": "tauri",
     "check": "vp test",
-    "tsc": "tsc --noEmit"
+    "tsc": "tsc --noEmit",
+    "bump-version": "node scripts/bump-version.mjs"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
