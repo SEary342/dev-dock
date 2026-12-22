@@ -11,7 +11,8 @@
     "tauri": "tauri",
     "check": "vp test",
     "tsc": "tsc --noEmit",
-    "bump-version": "node scripts/bump-version.mjs"
+    "bump-version": "node scripts/bump-version.mjs",
+    "verify:ipc": "node scripts/verify-tauri-ipc.mjs"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

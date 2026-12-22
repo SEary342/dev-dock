@@ -35,7 +35,6 @@ pub fn run() {
             config::remove_operation,
             config::save_operation_preset,
             config::save_context_env_overrides,
-            config::register_library_script,
             library_scripts::list_library_scripts,
             library_scripts::create_library_script,
             operation_validation::validate_operation,
