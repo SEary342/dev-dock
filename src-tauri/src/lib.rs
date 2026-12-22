@@ -11,6 +11,11 @@ use tauri::Manager;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 
+#[tauri::command]
+fn get_app_version<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> String {
+    app.package_info().version.to_string()
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -40,10 +45,13 @@ pub fn run() {
             process_manager::list_recent_runs,
             providers::resolve_provider_choices,
             repositories::discover_repositories,
+            repositories::load_cached_repositories,
+            repositories::inspect_repository_details,
             repositories::refresh_repository_git,
             script_discovery::discover_local_scripts,
             vscode::open_repository_in_vscode,
             file_utility::reveal_in_file_manager,
+            get_app_version,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

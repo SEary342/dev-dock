@@ -7,7 +7,9 @@ import {
   deleteGroup as deleteGroupApi,
   discoverLocalScripts,
   discoverRepositories,
+  inspectRepositoryDetails,
   listLibraryScripts,
+  loadCachedRepositories,
   loadWorkbenchConfig,
   mapDiscoveredRepositories,
   mapDiscoveredScripts,
@@ -157,36 +159,83 @@ function App() {
     [contexts, searchValue],
   )
 
-  const discoverContexts = async (contexts: WorkingContext[]) => {
-    const discoveredScripts = (
-      await Promise.all(contexts.map((context) => discoverLocalScripts(context)))
-    ).flat()
-    return mapDiscoveredScripts(discoveredScripts)
-  }
+  const mergeDiscoveredOperationsForRepo = useCallback(
+    (
+      existingOperations: Operation[],
+      repoName: string,
+      discoveredOperations: Operation[],
+      replaceAllDiscovered = false,
+    ) => {
+      const savedById = new Map(
+        existingOperations
+          .filter((operation) => operation.source === "discovered")
+          .map((operation) => [operation.id, operation]),
+      )
 
-  const mergeDiscoveredOperations = (
-    existingOperations: Operation[],
-    discoveredOperations: Operation[],
-  ) => {
-    const savedById = new Map(
-      existingOperations
-        .filter((operation) => operation.source === "discovered")
-        .map((operation) => [operation.id, operation]),
-    )
+      const retained = replaceAllDiscovered
+        ? existingOperations.filter((operation) => operation.source !== "discovered")
+        : existingOperations.filter(
+            (operation) => operation.source !== "discovered" || operation.ownerRepo !== repoName,
+          )
 
-    return [
-      ...existingOperations.filter((operation) => operation.source !== "discovered"),
-      ...discoveredOperations.map((operation) => ({
-        ...operation,
-        hidden: savedById.get(operation.id)?.hidden,
-      })),
-    ]
-  }
+      return [
+        ...retained,
+        ...discoveredOperations.map((operation) => ({
+          ...operation,
+          hidden: savedById.get(operation.id)?.hidden,
+        })),
+      ]
+    },
+    [],
+  )
+
+  const hydrateContextJit = useCallback(
+    (context: WorkingContext, options?: { forceDetails?: boolean; replaceAllDiscovered?: boolean }) => {
+      void discoverLocalScripts(context)
+        .then((scripts) => {
+          const mapped = mapDiscoveredScripts(scripts)
+          setOperations((current) =>
+            mergeDiscoveredOperationsForRepo(
+              current,
+              context.repoName,
+              mapped,
+              options?.replaceAllDiscovered ?? false,
+            ),
+          )
+        })
+        .catch(() => {
+          // Non-fatal: repository may not have local scripts or may have moved.
+        })
+
+      if (options?.forceDetails || context.repoTypes.length === 0) {
+        void inspectRepositoryDetails(context.path)
+          .then((details) => {
+            setContexts((previous) =>
+              previous.map((item) =>
+                item.id === context.id
+                  ? {
+                      ...item,
+                      repoTypes: details.repoTypes,
+                      fileTypes: details.fileTypes,
+                      tags: details.repoTypes.map((repoType) => repoType.toLowerCase()),
+                    }
+                  : item,
+              ),
+            )
+          })
+          .catch(() => {
+            // Non-fatal: details can be inspected on next selection or refresh.
+          })
+      }
+    },
+    [mergeDiscoveredOperationsForRepo],
+  )
 
   useEffect(() => {
     let active = true
 
     const loadWorkbench = async () => {
+      setRefreshingRepositories(true)
       try {
         const config = await loadWorkbenchConfig()
         if (!active) return
@@ -200,11 +249,34 @@ function App() {
           setSelectedScriptId(config.libraryScripts[0].id)
         }
 
-        const libraryScripts = await listLibraryScripts(config.globalSettings.scriptLibraryPath)
+        const [libraryScripts, cachedRepositories] = await Promise.all([
+          listLibraryScripts(config.globalSettings.scriptLibraryPath),
+          loadCachedRepositories(config.globalSettings.discoveryFolders).catch(() => []),
+        ])
         if (!active) return
 
         setScripts(libraryScripts)
         setSelectedScriptId(libraryScripts[0]?.id ?? "")
+
+        let initialSelectedId = ""
+        if (cachedRepositories.length > 0) {
+          const cachedContexts = sortContextsByOrder(
+            mapDiscoveredRepositories(
+              cachedRepositories,
+              config.contextAssignments,
+              config.trustedContextIds,
+            ),
+            config.contextOrder ?? [],
+          )
+          setContexts(cachedContexts)
+          const initialCached = cachedContexts[0]
+          if (initialCached) {
+            initialSelectedId = initialCached.id
+            setActiveContextId(initialCached.id)
+            setTrustPromptContextId(!initialCached.trusted ? initialCached.id : "")
+            hydrateContextJit(initialCached)
+          }
+        }
 
         const discoveredContexts = sortContextsByOrder(
           mapDiscoveredRepositories(
@@ -217,19 +289,21 @@ function App() {
         if (!active) return
 
         setContexts(discoveredContexts)
-        setActiveContextId(discoveredContexts[0]?.id ?? "")
+        const nextActive =
+          discoveredContexts.find((context) => context.id === initialSelectedId) ??
+          discoveredContexts[0]
+        setActiveContextId(nextActive?.id ?? "")
+        setTrustPromptContextId(nextActive && !nextActive.trusted ? nextActive.id : "")
 
-        const initialContext = discoveredContexts[0]
-        setTrustPromptContextId(initialContext && !initialContext.trusted ? initialContext.id : "")
-
-        const discoveredOperations = await discoverContexts(discoveredContexts)
-        if (!active) return
-
-        setOperations((current) => mergeDiscoveredOperations(current, discoveredOperations))
+        if (nextActive && nextActive.id !== initialSelectedId) {
+          hydrateContextJit(nextActive)
+        }
       } catch (error) {
         if (!active) return
         const details = error instanceof Error ? error.message : String(error)
         setOpenEditorError(`Could not load DevDock configuration: ${details}`)
+      } finally {
+        if (active) setRefreshingRepositories(false)
       }
     }
 
@@ -238,7 +312,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [])
+  }, [hydrateContextJit])
 
   const refreshRepositories = async () => {
     setRefreshingRepositories(true)
@@ -260,14 +334,16 @@ function App() {
       )
 
       setContexts(discoveredContexts)
-      setActiveContextId((current) =>
-        discoveredContexts.some((context) => context.id === current)
-          ? current
-          : (discoveredContexts[0]?.id ?? ""),
-      )
+      const nextActive =
+        discoveredContexts.find((context) => context.id === activeContextId) ??
+        discoveredContexts[0]
+      setActiveContextId(nextActive?.id ?? "")
 
-      const discoveredOperations = await discoverContexts(discoveredContexts)
-      setOperations((current) => mergeDiscoveredOperations(current, discoveredOperations))
+      if (nextActive) {
+        hydrateContextJit(nextActive, { forceDetails: true, replaceAllDiscovered: true })
+      } else {
+        setOperations((current) => current.filter((operation) => operation.source !== "discovered"))
+      }
     } catch (error) {
       reportBackendError("refresh repository discovery", error)
     } finally {
@@ -289,6 +365,8 @@ function App() {
 
     if (!selectedContext) return
     if (!selectedContext.trusted) setTrustPromptContextId(contextId)
+
+    hydrateContextJit(selectedContext)
 
     void refreshRepositoryGit(selectedContext.path)
       .then((metadata) =>

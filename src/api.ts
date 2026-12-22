@@ -9,12 +9,15 @@ import type {
   OperationArgValue,
   ProcessEvent,
   RecentRun,
+  RepositoryDetails,
   RepositoryGitMetadata,
   WorkingContext,
   WorkbenchConfig,
 } from "./types"
 
 export const loadWorkbenchConfig = () => invoke<WorkbenchConfig>("load_workbench_config")
+
+export const getAppVersion = () => invoke<string>("get_app_version")
 
 export const saveGlobalSettings = (settings: GlobalSettings) =>
   invoke<WorkbenchConfig>("save_global_settings", { settings })
@@ -66,6 +69,12 @@ export const discoverRepositories = async (
       ),
     )
   ).flat()
+
+export const loadCachedRepositories = (discoveryFolders: string[]) =>
+  invoke<DiscoveredRepository[]>("load_cached_repositories", { roots: discoveryFolders })
+
+export const inspectRepositoryDetails = (path: string) =>
+  invoke<RepositoryDetails>("inspect_repository_details", { path })
 
 export const refreshRepositoryGit = (path: string) =>
   invoke<RepositoryGitMetadata>("refresh_repository_git", { path })

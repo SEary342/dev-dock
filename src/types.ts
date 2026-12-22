@@ -159,6 +159,11 @@ export type RepositoryGitMetadata = {
   isWorktree: boolean
 }
 
+export type RepositoryDetails = {
+  repoTypes: string[]
+  fileTypes: Record<string, number>
+}
+
 export type DiscoveredScript = {
   id: string
   origin: DiscoveryOrigin
