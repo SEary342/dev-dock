@@ -16,7 +16,7 @@ import type {
 type UsePipelineRunsOptions = {
   activeContext: WorkingContext
   operations: Operation[]
-  upsertExternalRun: (run: TerminalRun) => void
+  upsertExternalRun: (run: TerminalRun, options?: { addToDrawer?: boolean }) => void
   openRunInDrawer: (runId: string) => boolean
   reportBackendError: (action: string, error: unknown) => void
 }
@@ -57,6 +57,7 @@ export function usePipelineRuns({
   const [pipelineRunsByRepo, setPipelineRunsByRepo] = useState<Record<string, PipelineRun>>({})
   const [pipelineError, setPipelineError] = useState<string | null>(null)
   const jobOutputBufferRef = useRef<Map<string, string[]>>(new Map())
+  const jobTerminalRunsRef = useRef<Map<string, TerminalRun>>(new Map())
 
   const repositoryId = getCanonicalRepositoryId(activeContext)
 
@@ -105,7 +106,7 @@ export function usePipelineRuns({
           if (!job.processRunId) continue
           const status = mapJobStatusToTerminalStatus(job.status)
           if (!status) continue
-          upsertExternalRun({
+          const terminalRun: TerminalRun = {
             id: job.processRunId,
             operationId: job.operationId,
             title: `${stage.stageName}: ${job.operationName}`,
@@ -118,7 +119,9 @@ export function usePipelineRuns({
             status,
             duration: job.endedAt ? "complete" : "running",
             clearCount: 0,
-          })
+          }
+          jobTerminalRunsRef.current.set(job.processRunId, terminalRun)
+          upsertExternalRun(terminalRun, { addToDrawer: false })
         }
       }
     },
@@ -210,6 +213,10 @@ export function usePipelineRuns({
 
   const handleInspectJobOutput = useCallback(
     (processRunId: string) => {
+      const terminalRun = jobTerminalRunsRef.current.get(processRunId)
+      if (terminalRun) {
+        upsertExternalRun(terminalRun, { addToDrawer: true })
+      }
       const wasRestored = openRunInDrawer(processRunId)
       if (wasRestored) {
         const chunks = jobOutputBufferRef.current.get(processRunId)
@@ -218,7 +225,7 @@ export function usePipelineRuns({
         }
       }
     },
-    [openRunInDrawer],
+    [openRunInDrawer, upsertExternalRun],
   )
 
   return {

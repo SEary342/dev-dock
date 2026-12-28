@@ -239,21 +239,27 @@ export function useProcessRuns({
     setActiveRunId("")
   }, [handleStopRun, terminalRuns])
 
-  const upsertExternalRun = useCallback((externalRun: TerminalRun) => {
-    const mergeRun = (previous: TerminalRun[]): TerminalRun[] => {
-      const index = previous.findIndex((item) => item.id === externalRun.id)
-      if (index === -1) return [externalRun, ...previous]
-      const next = [...previous]
-      next[index] = {
-        ...next[index],
-        ...externalRun,
-        clearCount: next[index].clearCount,
+  const upsertExternalRun = useCallback(
+    (externalRun: TerminalRun, options?: { addToDrawer?: boolean }) => {
+      const addToDrawer = options?.addToDrawer ?? true
+      const mergeRun = (previous: TerminalRun[], onlyIfPresent: boolean): TerminalRun[] => {
+        const index = previous.findIndex((item) => item.id === externalRun.id)
+        if (index === -1) {
+          return onlyIfPresent ? previous : [externalRun, ...previous]
+        }
+        const next = [...previous]
+        next[index] = {
+          ...next[index],
+          ...externalRun,
+          clearCount: next[index].clearCount,
+        }
+        return next
       }
-      return next
-    }
-    setRuns(mergeRun)
-    setTerminalRuns(mergeRun)
-  }, [])
+      setRuns((previous) => mergeRun(previous, false))
+      setTerminalRuns((previous) => mergeRun(previous, !addToDrawer))
+    },
+    [],
+  )
 
   const openRunInDrawer = useCallback(
     (runId: string): boolean => {
