@@ -2,6 +2,7 @@ mod config;
 mod file_utility;
 mod library_scripts;
 mod operation_validation;
+mod pipelines;
 mod process_manager;
 mod providers;
 pub mod repositories;
@@ -20,6 +21,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(process_manager::ProcessManager::default())
+        .manage(pipelines::PipelineManager::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             config::load_workbench_config,
@@ -42,6 +44,11 @@ pub fn run() {
             process_manager::resize_pty,
             process_manager::stop_run,
             process_manager::list_recent_runs,
+            pipelines::load_pipeline,
+            pipelines::save_pipeline,
+            pipelines::start_pipeline_run,
+            pipelines::cancel_pipeline_run,
+            pipelines::list_pipeline_runs,
             providers::resolve_provider_choices,
             repositories::discover_repositories,
             repositories::load_cached_repositories,

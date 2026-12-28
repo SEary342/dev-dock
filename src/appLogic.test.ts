@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test"
-import { moveContextToPosition, reorderListById, sortContextsByOrder } from "./appLogic"
+import {
+  getCanonicalRepositoryId,
+  moveContextToPosition,
+  reorderListById,
+  sortContextsByOrder,
+} from "./appLogic"
 import type { WorkingContext } from "./types"
 
 const makeContext = (id: string, groupId = ""): WorkingContext => ({
@@ -62,5 +67,23 @@ describe("moveContextToPosition", () => {
       "a:g2",
       "c:g2",
     ])
+  })
+})
+
+describe("getCanonicalRepositoryId", () => {
+  it("uses commonGitDir across worktrees and falls back to path", () => {
+    expect(
+      getCanonicalRepositoryId({
+        commonGitDir: "/repos/app/.git",
+        path: "/repos/app-worktree",
+      }),
+    ).toBe("/repos/app/.git")
+
+    expect(
+      getCanonicalRepositoryId({
+        commonGitDir: "",
+        path: "/repos/app",
+      }),
+    ).toBe("/repos/app")
   })
 })

@@ -19,6 +19,8 @@ export default function PrimaryWorkspace({
   runs,
   terminalRuns,
   activeCheckPipeline,
+  activePipelineRun,
+  pipelineError,
   selectedScriptId,
   globalSettings,
   ptyOpen,
@@ -35,7 +37,14 @@ export default function PrimaryWorkspace({
   onUpdateOperation,
   onChangeGroup,
   onChangeTrust,
+  onRequestTrust,
   onChangePipeline,
+  onStartPipeline,
+  onRetryStage,
+  onRetryJob,
+  onCancelPipeline,
+  onClearPipelineError,
+  onInspectJobOutput,
   onSelectScript,
   onAddScript,
   onOpenGlobalSettings,
@@ -96,7 +105,17 @@ export default function PrimaryWorkspace({
             context={activeContext}
             operations={operations}
             stages={activeCheckPipeline}
+            pipelineRun={activePipelineRun}
+            confirmModifyingOps={confirmModifyingOps}
+            errorMessage={pipelineError}
+            onClearError={onClearPipelineError}
+            onRequestTrust={onRequestTrust}
             onChangeStages={onChangePipeline}
+            onStartPipeline={onStartPipeline}
+            onRetryStage={onRetryStage}
+            onRetryJob={onRetryJob}
+            onCancelPipeline={onCancelPipeline}
+            onInspectJobOutput={onInspectJobOutput}
           />
         )}
 

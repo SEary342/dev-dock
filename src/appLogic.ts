@@ -131,3 +131,9 @@ export function toggleOperationHidden(operations: Operation[], operationId: stri
       : operation,
   )
 }
+
+export function getCanonicalRepositoryId(
+  context: Pick<WorkingContext, "commonGitDir" | "path">,
+): string {
+  return context.commonGitDir.trim() || context.path.trim()
+}

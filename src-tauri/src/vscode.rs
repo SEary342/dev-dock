@@ -92,7 +92,7 @@ fn launch_vscode(path: &Path) -> Result<(), String> {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|error| format!("Could not launch VS Code using `{program}`: {error}"))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]

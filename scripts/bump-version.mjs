@@ -44,10 +44,7 @@ function updateJsonVersion(filePath, version, extraUpdater) {
 
 function updateCargoTomlVersion(filePath, version) {
   const raw = fs.readFileSync(filePath, "utf8")
-  const updated = raw.replace(
-    /(\[package\][\s\S]*?^version\s*=\s*")([^"]+)(")/m,
-    `$1${version}$3`,
-  )
+  const updated = raw.replace(/(\[package\][\s\S]*?^version\s*=\s*")([^"]+)(")/m, `$1${version}$3`)
   if (updated === raw) {
     throw new Error(`Could not find [package] version in ${filePath}`)
   }

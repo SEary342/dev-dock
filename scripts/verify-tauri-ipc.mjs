@@ -66,5 +66,7 @@ console.log(
   `Verified ${invocations.length} invoke() calls (${invokedSet.size} unique commands) in src/api.ts against src-tauri/src/lib.rs.`,
 )
 if (unusedInApi.length > 0) {
-  console.log(`Note: ${unusedInApi.length} registered command(s) not called in src/api.ts: ${unusedInApi.join(", ")}`)
+  console.log(
+    `Note: ${unusedInApi.length} registered command(s) not called in src/api.ts: ${unusedInApi.join(", ")}`,
+  )
 }

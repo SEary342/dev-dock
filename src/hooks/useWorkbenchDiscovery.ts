@@ -151,6 +151,13 @@ export function useWorkbenchDiscovery({
         setScripts(libraryScripts)
         setSelectedScriptId(libraryScripts[0]?.id ?? "")
 
+        let lastActiveId = ""
+        try {
+          lastActiveId = window.localStorage.getItem("devdock.lastActiveContextId") ?? ""
+        } catch {
+          lastActiveId = ""
+        }
+
         let initialSelectedId = ""
         if (cachedRepositories.length > 0) {
           const cachedContexts = sortContextsByOrder(
@@ -162,7 +169,8 @@ export function useWorkbenchDiscovery({
             config.contextOrder ?? [],
           )
           setContexts(cachedContexts)
-          const initialCached = cachedContexts[0]
+          const initialCached =
+            cachedContexts.find((context) => context.id === lastActiveId) ?? cachedContexts[0]
           if (initialCached) {
             initialSelectedId = initialCached.id
             setActiveContextId(initialCached.id)
@@ -183,7 +191,10 @@ export function useWorkbenchDiscovery({
 
         setContexts(discoveredContexts)
         const nextActive =
-          discoveredContexts.find((context) => context.id === initialSelectedId) ??
+          discoveredContexts.find(
+            (context) => context.id === (initialSelectedId || lastActiveId),
+          ) ??
+          discoveredContexts.find((context) => context.id === lastActiveId) ??
           discoveredContexts[0]
         setActiveContextId(nextActive?.id ?? "")
         setTrustPromptContextId(nextActive && !nextActive.trusted ? nextActive.id : "")

@@ -15,33 +15,64 @@ import {
 import AddIcon from "@mui/icons-material/Add"
 import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined"
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined"
+import TerminalIcon from "@mui/icons-material/Terminal"
 import StatusChip from "./StatusChip"
-import type { StageCardProps } from "./types"
-import { getStageStatus } from "./utils"
+import type { JobStatus, StageCardProps, StageStatus } from "./types"
+import { getRunAction } from "./utils"
+
+function jobDotColor(status: JobStatus): string {
+  switch (status) {
+    case "passed":
+      return "success.main"
+    case "failed":
+      return "error.main"
+    case "cancelled":
+      return "warning.main"
+    case "running":
+      return "info.main"
+    default:
+      return "action.disabled"
+  }
+}
 
 export default function StageCard({
   stage,
   index,
   operations,
   isRunning,
-  pipelineRun,
+  stageRun,
   onRename,
   onRemove,
   onAddJob,
   onUpdateJob,
   onRemoveJob,
+  onRetryStage,
+  onRetryJob,
+  onInspectJobOutput,
 }: StageCardProps) {
   const [isEditing, setIsEditing] = useState(false)
-  const stageStatus = getStageStatus(index, pipelineRun)
+  const stageStatus: StageStatus = stageRun?.status ?? "ready"
+  const stageAction = getRunAction(stageStatus)
+  const canStageAction =
+    stageStatus === "ready" ||
+    stageStatus === "passed" ||
+    stageStatus === "failed" ||
+    stageStatus === "cancelled" ||
+    stageStatus === "skipped"
 
   return (
     <Paper
       variant="outlined"
       sx={{
-        width: { xs: "100%", md: 320 },
+        width: { xs: "100%", md: 340 },
         flexShrink: 0,
         overflow: "hidden",
-        borderColor: stageStatus === "running" ? "primary.main" : "divider",
+        borderColor:
+          stageStatus === "running"
+            ? "primary.main"
+            : stageStatus === "failed"
+              ? "error.main"
+              : "divider",
         transition: "border-color 150ms ease",
       }}
     >
@@ -86,6 +117,21 @@ export default function StageCard({
           )}
 
           <StatusChip status={stageStatus} />
+
+          {canStageAction && (
+            <Tooltip title={`${stageAction.label} stage`}>
+              <span>
+                <IconButton
+                  size="small"
+                  disabled={isRunning}
+                  onClick={onRetryStage}
+                  aria-label={`${stageAction.label} ${stage.name}`}
+                >
+                  {stageAction.icon}
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
 
           <Button
             size="small"
@@ -138,7 +184,19 @@ export default function StageCard({
           </Box>
         ) : (
           stage.jobs.map((job, jobIndex) => {
-            const jobStatus = pipelineRun?.jobs[job.id] ?? "ready"
+            const jobRun = stageRun?.jobs.find((item) => item.jobId === job.id)
+            const jobStatus: JobStatus = jobRun?.status ?? "ready"
+            const jobAction = getRunAction(jobStatus, 16)
+            const canJobAction =
+              jobStatus === "ready" ||
+              jobStatus === "passed" ||
+              jobStatus === "failed" ||
+              jobStatus === "cancelled" ||
+              jobStatus === "skipped"
+            const hasOperation = operations.some((op) => op.id === job.operationId)
+            const operationName =
+              operations.find((operation) => operation.id === job.operationId)?.name ??
+              job.operationId
 
             return (
               <Box key={job.id}>
@@ -151,12 +209,7 @@ export default function StageCard({
                       height: 8,
                       borderRadius: "50%",
                       flexShrink: 0,
-                      bgcolor:
-                        jobStatus === "passed"
-                          ? "success.main"
-                          : jobStatus === "running"
-                            ? "info.main"
-                            : "action.disabled",
+                      bgcolor: jobDotColor(jobStatus),
                     }}
                   />
 
@@ -176,6 +229,11 @@ export default function StageCard({
                       "& .MuiInputBase-root": { fontSize: "0.85rem" },
                     }}
                   >
+                    {!hasOperation && (
+                      <MenuItem value={job.operationId} disabled>
+                        {job.operationId} (unavailable)
+                      </MenuItem>
+                    )}
                     {operations.map((operation) => (
                       <MenuItem key={operation.id} value={operation.id}>
                         {operation.name}
@@ -184,6 +242,31 @@ export default function StageCard({
                   </TextField>
 
                   <StatusChip status={jobStatus} />
+
+                  {canJobAction && (
+                    <Tooltip title={`${jobAction.label} job`}>
+                      <IconButton
+                        size="small"
+                        disabled={isRunning}
+                        onClick={() => onRetryJob(job.id)}
+                        aria-label={`${jobAction.label} ${jobRun?.operationName ?? operationName}`}
+                      >
+                        {jobAction.icon}
+                      </IconButton>
+                    </Tooltip>
+                  )}
+
+                  {jobRun?.processRunId && (
+                    <Tooltip title="View job output">
+                      <IconButton
+                        size="small"
+                        onClick={() => onInspectJobOutput(jobRun.processRunId!)}
+                        aria-label={`View output for ${jobRun.operationName}`}
+                      >
+                        <TerminalIcon sx={{ fontSize: 16 }} />
+                      </IconButton>
+                    </Tooltip>
+                  )}
 
                   {isEditing && (
                     <Tooltip title="Remove operation">
@@ -200,6 +283,17 @@ export default function StageCard({
                     </Tooltip>
                   )}
                 </Stack>
+
+                {(jobRun?.errorSummary ||
+                  (jobRun?.exitCode !== undefined && jobRun.exitCode !== 0)) && (
+                  <Typography
+                    variant="caption"
+                    color={jobStatus === "cancelled" ? "warning.main" : "error.main"}
+                    sx={{ display: "block", pl: 2, pt: 0.25 }}
+                  >
+                    {jobRun.errorSummary ?? `Exited with code ${jobRun.exitCode}`}
+                  </Typography>
+                )}
               </Box>
             )
           })
