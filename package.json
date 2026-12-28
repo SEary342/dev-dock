@@ -54,7 +54,8 @@
     }
   },
   "volta": {
-    "node": "26.15.1"
+    "node": "26.15.1",
+    "npm": "12.2.3"
   },
   "allowScripts": {
     "fsevents@2.3.3": true

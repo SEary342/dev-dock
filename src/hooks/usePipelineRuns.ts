@@ -105,7 +105,6 @@ export function usePipelineRuns({
   const [pipelinesByRepo, setPipelinesByRepo] = useState<Record<string, ProjectPipeline>>({})
   const [pipelineRunsByRepo, setPipelineRunsByRepo] = useState<Record<string, PipelineRun>>({})
   const [pipelineError, setPipelineError] = useState<string | null>(null)
-  const jobOutputBufferRef = useRef<Map<string, string[]>>(new Map())
   const jobTerminalRunsRef = useRef<Map<string, TerminalRun>>(new Map())
 
   const repositoryId = getCanonicalRepositoryId(activeContext)
@@ -227,9 +226,6 @@ export function usePipelineRuns({
               }))
               syncJobTerminalRuns(event.run)
             } else if (event.kind === "jobOutput") {
-              const chunks = jobOutputBufferRef.current.get(event.processRunId) ?? []
-              chunks.push(event.data)
-              jobOutputBufferRef.current.set(event.processRunId, chunks)
               emitTerminalOutput(event.processRunId, event.data)
             }
           },
@@ -310,13 +306,8 @@ export function usePipelineRuns({
       if (terminalRun) {
         upsertExternalRun(terminalRun, { addToDrawer: true })
       }
-      const wasRestored = openRunInDrawer(processRunId)
-      if (wasRestored) {
-        const chunks = jobOutputBufferRef.current.get(processRunId)
-        if (chunks && chunks.length > 0) {
-          emitTerminalOutput(processRunId, chunks.join(""))
-        }
-      }
+
+      openRunInDrawer(processRunId)
     },
     [openRunInDrawer, upsertExternalRun],
   )
