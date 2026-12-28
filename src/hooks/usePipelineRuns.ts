@@ -52,6 +52,49 @@ function createEmptyPipeline(repositoryId: string): ProjectPipeline {
   }
 }
 
+function mergePipelineRuns(previous: PipelineRun | undefined, incoming: PipelineRun): PipelineRun {
+  if (!previous || previous.repositoryId !== incoming.repositoryId) {
+    return incoming
+  }
+
+  const previousStages = new Map(previous.stages.map((stage) => [stage.stageId, stage]))
+
+  const mergedStages = incoming.stages.map((stage) => {
+    const previousStage = previousStages.get(stage.stageId)
+
+    if (!previousStage) return stage
+
+    const previousJobs = new Map(previousStage.jobs.map((job) => [job.jobId, job]))
+
+    const mergedJobs = stage.jobs.map((job) => ({
+      ...previousJobs.get(job.jobId),
+      ...job,
+    }))
+
+    // Preserve jobs that weren't part of this execution.
+    const incomingJobIds = new Set(stage.jobs.map((job) => job.jobId))
+
+    const untouchedJobs = previousStage.jobs.filter((job) => !incomingJobIds.has(job.jobId))
+
+    return {
+      ...previousStage,
+      ...stage,
+      jobs: [...mergedJobs, ...untouchedJobs],
+    }
+  })
+
+  // Preserve stages that weren't part of this execution.
+  const incomingStageIds = new Set(incoming.stages.map((stage) => stage.stageId))
+
+  const untouchedStages = previous.stages.filter((stage) => !incomingStageIds.has(stage.stageId))
+
+  return {
+    ...previous,
+    ...incoming,
+    stages: [...mergedStages, ...untouchedStages],
+  }
+}
+
 export function usePipelineRuns({
   activeContext,
   operations,
@@ -177,7 +220,10 @@ export function usePipelineRuns({
             if (event.kind === "runUpdated") {
               setPipelineRunsByRepo((previous) => ({
                 ...previous,
-                [event.run.repositoryId]: event.run,
+                [event.run.repositoryId]: mergePipelineRuns(
+                  previous[event.run.repositoryId],
+                  event.run,
+                ),
               }))
               syncJobTerminalRuns(event.run)
             } else if (event.kind === "jobOutput") {
@@ -191,7 +237,10 @@ export function usePipelineRuns({
 
         setPipelineRunsByRepo((previous) => ({
           ...previous,
-          [initialRun.repositoryId]: initialRun,
+          [initialRun.repositoryId]: mergePipelineRuns(
+            previous[initialRun.repositoryId],
+            initialRun,
+          ),
         }))
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error)
