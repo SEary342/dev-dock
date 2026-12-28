@@ -416,7 +416,7 @@ fn parse_targets(contents: &str, syntax: TargetSyntax) -> Vec<String> {
             {
                 return None;
             }
-            let target = line.split(':').next()?.trim().split_whitespace().next()?;
+            let target = line.split(':').next()?.split_whitespace().next()?;
             let target = match syntax {
                 TargetSyntax::Make => target,
                 TargetSyntax::Just => target.split('(').next()?.trim(),

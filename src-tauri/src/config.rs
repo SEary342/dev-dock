@@ -523,8 +523,10 @@ mod tests {
         let directory = test_config_path();
         fs::create_dir_all(&directory).unwrap();
         let path = directory.join(CONFIG_FILE_NAME);
-        let mut config = WorkbenchConfig::default();
-        config.version = CONFIG_VERSION + 1;
+        let config = WorkbenchConfig {
+            version: CONFIG_VERSION + 1,
+            ..Default::default()
+        };
         fs::write(&path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
 
         assert!(load_config_from_path(&path).is_err());

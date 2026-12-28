@@ -49,10 +49,18 @@ enum RunningChild {
     Captured(std::process::Child),
 }
 
+type ProcessStartParts = (
+    Option<Box<dyn MasterPty>>,
+    Option<Box<dyn ChildKiller + Send + Sync>>,
+    Option<u32>,
+    ChildCleanupGuard,
+    Box<dyn Read + Send>,
+);
+
 impl RunningChild {
     fn wait(&mut self) -> std::io::Result<ExitStatus> {
         match self {
-            Self::Pty(child) => child.wait().map(Into::into),
+            Self::Pty(child) => child.wait(),
             Self::Captured(child) => child.wait().map(Into::into),
         }
     }
@@ -329,13 +337,7 @@ impl ProcessManager {
         };
 
         let stopped = Arc::new(AtomicBool::new(false));
-        let (master, killer, process_group_leader, mut child_guard, mut reader): (
-            Option<Box<dyn MasterPty>>,
-            Option<Box<dyn ChildKiller + Send + Sync>>,
-            Option<u32>,
-            ChildCleanupGuard,
-            Box<dyn Read + Send>,
-        ) = if request.pty {
+        let process_parts: ProcessStartParts = if request.pty {
             let pty_system = native_pty_system();
             let pair = pty_system
                 .openpty(PtySize {
@@ -440,6 +442,7 @@ impl ProcessManager {
                 reader,
             )
         };
+        let (master, killer, process_group_leader, mut child_guard, mut reader) = process_parts;
 
         let operation_id = request
             .operation
@@ -596,10 +599,10 @@ impl ProcessManager {
         run_id: &str,
         status: RunStatus,
     ) {
-        if let Ok(mut recent) = recent.lock() {
-            if let Some(run) = recent.get_mut(run_id) {
-                run.status = status;
-            }
+        if let Ok(mut recent) = recent.lock()
+            && let Some(run) = recent.get_mut(run_id)
+        {
+            run.status = status;
         }
     }
 
@@ -666,10 +669,7 @@ impl ProcessManager {
                     let error = std::io::Error::last_os_error();
                     return Err(format!("Could not terminate process group {pid}: {error}"));
                 }
-                let killer = run
-                    .killer
-                    .as_ref()
-                    .and_then(|killer| Some(killer.clone_killer()));
+                let killer = run.killer.as_ref().map(|killer| killer.clone_killer());
                 thread::spawn(move || {
                     thread::sleep(Duration::from_millis(750));
                     let _ = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
