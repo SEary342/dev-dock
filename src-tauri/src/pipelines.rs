@@ -369,14 +369,11 @@ pub fn start_pipeline_run<R: tauri::Runtime>(
     );
 
     let app_handle = app.clone();
-    let process_manager_arc = Arc::new(());
-    let _ = process_manager_arc;
     let process_manager = process_manager.inner().clone();
     let active_runs_map = Arc::clone(&pipeline_manager.active_runs);
     let history_map = Arc::clone(&pipeline_manager.history);
     let pipeline = request.pipeline;
     let context = request.context;
-    let run_id = request.run_id;
 
     let initial_run_for_thread = initial_run.clone();
 
@@ -394,7 +391,6 @@ pub fn start_pipeline_run<R: tauri::Runtime>(
             active_process_run_ids,
             on_event,
         );
-        let _ = run_id;
     });
 
     Ok(initial_run)

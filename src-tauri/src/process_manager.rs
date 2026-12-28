@@ -267,6 +267,18 @@ impl ProcessManager {
         request: StartRunRequest,
         on_event: Arc<dyn Fn(ProcessEvent) + Send + Sync>,
     ) -> Result<(), String> {
+        let config_file = config_path(app)?;
+        let plan = build_command_plan(app, &request)?;
+        self.start_with_plan(config_file, plan, request, on_event)
+    }
+
+    fn start_with_plan(
+        &self,
+        config_file: PathBuf,
+        plan: CommandPlan,
+        request: StartRunRequest,
+        on_event: Arc<dyn Fn(ProcessEvent) + Send + Sync>,
+    ) -> Result<(), String> {
         if request.run_id.trim().is_empty() {
             return Err("Run ID cannot be empty".to_string());
         }
@@ -277,7 +289,6 @@ impl ProcessManager {
             active: true,
         };
 
-        let plan = build_command_plan(app, &request)?;
         let stopped = Arc::new(AtomicBool::new(false));
         let (master, killer, process_group_leader, child, mut reader): (
             Option<Box<dyn MasterPty>>,
@@ -407,9 +418,12 @@ impl ProcessManager {
             .lock()
             .map_err(|_| "Process manager recent-run mutex poisoned")?
             .insert(request.run_id.clone(), recent_run.clone());
-        if let Err(error) =
-            Self::persist_recent_run(app, &self.config_lock, &self.recent, &request.run_id)
-        {
+        if let Err(error) = Self::persist_recent_run(
+            &config_file,
+            &self.config_lock,
+            &self.recent,
+            &request.run_id,
+        ) {
             eprintln!("Could not persist run {}: {error}", request.run_id);
             on_event(ProcessEvent::Warning {
                 message: format!("Could not persist run: {error}"),
@@ -435,7 +449,6 @@ impl ProcessManager {
         let runs = Arc::clone(&self.runs);
         let recent = Arc::clone(&self.recent);
         let config_lock = Arc::clone(&self.config_lock);
-        let app = app.clone();
         let run_id = request.run_id.clone();
         let is_pty = request.pty;
         thread::spawn(move || {
@@ -465,7 +478,7 @@ impl ProcessManager {
             if stopped_now {
                 on_event(ProcessEvent::Stopped);
                 Self::update_recent_status(&recent, &run_id, RunStatus::Stopped);
-                Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
+                Self::persist_recent_status(&config_file, &config_lock, &recent, &run_id);
             } else if let Some(message) = read_error {
                 Self::update_recent_status(
                     &recent,
@@ -474,7 +487,7 @@ impl ProcessManager {
                         message: message.clone(),
                     },
                 );
-                Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
+                Self::persist_recent_status(&config_file, &config_lock, &recent, &run_id);
                 on_event(ProcessEvent::Error { message });
             } else {
                 match status {
@@ -491,7 +504,7 @@ impl ProcessManager {
                                 }
                             },
                         );
-                        Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
+                        Self::persist_recent_status(&config_file, &config_lock, &recent, &run_id);
                         on_event(ProcessEvent::Completed { exit_code });
                     }
                     Err(error) => {
@@ -503,7 +516,7 @@ impl ProcessManager {
                                 message: message.clone(),
                             },
                         );
-                        Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
+                        Self::persist_recent_status(&config_file, &config_lock, &recent, &run_id);
                         on_event(ProcessEvent::Error { message });
                     }
                 }
@@ -529,8 +542,8 @@ impl ProcessManager {
         }
     }
 
-    fn persist_recent_run<R: tauri::Runtime>(
-        app: &tauri::AppHandle<R>,
+    fn persist_recent_run(
+        path: &Path,
         lock: &Arc<Mutex<()>>,
         recent: &Arc<Mutex<HashMap<String, RecentRun>>>,
         run_id: &str,
@@ -544,8 +557,7 @@ impl ProcessManager {
         let Some(run) = run else {
             return Ok(());
         };
-        let path = config_path(app)?;
-        let mut config = load_config_from_path(&path)?;
+        let mut config = load_config_from_path(path)?;
         config
             .recent_runs
             .retain(|existing| existing.get("runId").and_then(Value::as_str) != Some(run_id));
@@ -558,16 +570,16 @@ impl ProcessManager {
                 .recent_runs
                 .drain(..config.recent_runs.len() - MAX_RECENT_RUNS);
         }
-        crate::config::save_config_to_path(&path, &config)
+        crate::config::save_config_to_path(path, &config)
     }
 
-    fn persist_recent_status<R: tauri::Runtime>(
-        app: &tauri::AppHandle<R>,
+    fn persist_recent_status(
+        path: &Path,
         lock: &Arc<Mutex<()>>,
         recent: &Arc<Mutex<HashMap<String, RecentRun>>>,
         run_id: &str,
     ) {
-        if let Err(error) = Self::persist_recent_run(app, lock, recent, run_id) {
+        if let Err(error) = Self::persist_recent_run(path, lock, recent, run_id) {
             eprintln!("Could not persist run status: {error}");
         }
     }
@@ -1212,5 +1224,149 @@ mod tests {
         assert!(err.contains("resolves outside"));
 
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn start_with_plan_runs_process_and_cleans_up_on_stop() {
+        let base = std::env::temp_dir().join(format!(
+            "dev-dock-pm-integration-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let config_file = base.join("devdock.json");
+
+        let manager = ProcessManager::default();
+        let (tx, rx) = mpsc::channel();
+        let sink: Arc<dyn Fn(ProcessEvent) + Send + Sync> = Arc::new(move |event| {
+            let _ = tx.send(event);
+        });
+
+        let plan = CommandPlan {
+            executable: PathBuf::from("sleep"),
+            args: vec!["10".to_string()],
+            cwd: base.clone(),
+            env: HashMap::new(),
+            stdin: None,
+        };
+        let request = StartRunRequest {
+            run_id: "integration-stop-1".to_string(),
+            context_id: base.to_string_lossy().into_owned(),
+            operation: serde_json::json!({
+                "id": "op-sleep",
+                "name": "Sleep",
+                "source": "ad-hoc",
+                "adHocKind": "command",
+                "adHocCommand": "sleep 10"
+            }),
+            values: HashMap::new(),
+            pty: false,
+            started_at: "2026-01-01T00:00:00Z".to_string(),
+            context_label: "test".to_string(),
+            branch: "main".to_string(),
+            command: "sleep 10".to_string(),
+        };
+
+        manager
+            .start_with_plan(config_file, plan, request, sink)
+            .unwrap();
+
+        let mut saw_started = false;
+        while let Ok(event) = rx.recv_timeout(Duration::from_secs(2)) {
+            if matches!(event, ProcessEvent::Started) {
+                saw_started = true;
+                break;
+            }
+        }
+        assert!(saw_started);
+        assert!(manager.runs.lock().unwrap().contains_key("integration-stop-1"));
+
+        manager.stop("integration-stop-1").unwrap();
+
+        let mut saw_stopped = false;
+        while let Ok(event) = rx.recv_timeout(Duration::from_secs(3)) {
+            if matches!(event, ProcessEvent::Stopped) {
+                saw_stopped = true;
+                break;
+            }
+        }
+        assert!(saw_stopped);
+
+        for _ in 0..20 {
+            if !manager.runs.lock().unwrap().contains_key("integration-stop-1") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(!manager.runs.lock().unwrap().contains_key("integration-stop-1"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn persistence_failure_emits_warning_without_terminating_process() {
+        let base = std::env::temp_dir().join(format!(
+            "dev-dock-pm-warn-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // Point config_file at an existing directory so writing to it fails.
+        let bad_config_file = base.clone();
+
+        let manager = ProcessManager::default();
+        let (tx, rx) = mpsc::channel();
+        let sink: Arc<dyn Fn(ProcessEvent) + Send + Sync> = Arc::new(move |event| {
+            let _ = tx.send(event);
+        });
+
+        let plan = CommandPlan {
+            executable: PathBuf::from("sh"),
+            args: vec!["-c".to_string(), "printf hello".to_string()],
+            cwd: base.clone(),
+            env: HashMap::new(),
+            stdin: None,
+        };
+        let request = StartRunRequest {
+            run_id: "integration-warn-1".to_string(),
+            context_id: base.to_string_lossy().into_owned(),
+            operation: serde_json::json!({
+                "id": "op-echo",
+                "name": "Echo",
+                "source": "ad-hoc",
+                "adHocKind": "command",
+                "adHocCommand": "sh -c 'printf hello'"
+            }),
+            values: HashMap::new(),
+            pty: false,
+            started_at: "2026-01-01T00:00:00Z".to_string(),
+            context_label: "test".to_string(),
+            branch: "main".to_string(),
+            command: "sh -c 'printf hello'".to_string(),
+        };
+
+        manager
+            .start_with_plan(bad_config_file, plan, request, sink)
+            .unwrap();
+
+        let mut saw_warning = false;
+        let mut saw_completed_zero = false;
+        let mut saw_error = false;
+        while let Ok(event) = rx.recv_timeout(Duration::from_secs(2)) {
+            match event {
+                ProcessEvent::Warning { .. } => saw_warning = true,
+                ProcessEvent::Error { .. } => saw_error = true,
+                ProcessEvent::Completed { exit_code: 0 } => {
+                    saw_completed_zero = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_warning);
+        assert!(!saw_error);
+        assert!(saw_completed_zero);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
