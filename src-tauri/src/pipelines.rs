@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{
         Arc, Mutex,
@@ -260,10 +260,25 @@ pub fn cancel_pipeline_run(
     };
 
     cancelled.store(true, Ordering::SeqCst);
+    let mut stop_errors = Vec::new();
     for process_run_id in process_run_ids {
-        let _ = process_manager.stop(&process_run_id);
+        if let Err(error) = process_manager.stop(&process_run_id)
+            && !is_benign_stop_race(&error)
+        {
+            stop_errors.push(format!("{process_run_id}: {error}"));
+        }
+    }
+    if !stop_errors.is_empty() {
+        return Err(format!(
+            "Cancelled pipeline run {run_id}, but failed to stop some processes: {}",
+            stop_errors.join("; ")
+        ));
     }
     Ok(())
+}
+
+fn is_benign_stop_race(error: &str) -> bool {
+    error.starts_with("Unknown running process:") || error.ends_with("is still starting")
 }
 
 #[tauri::command]
@@ -444,9 +459,16 @@ fn validate_pipeline_for_context(
         ));
     }
 
+    let mut seen_job_ids = HashSet::new();
     let mut resolved = HashMap::new();
     for stage in &pipeline.stages {
         for job in &stage.jobs {
+            if job.id.trim().is_empty() {
+                return Err("Pipeline job ID cannot be empty".to_string());
+            }
+            if !seen_job_ids.insert(job.id.as_str()) {
+                return Err(format!("Duplicate pipeline job ID: {}", job.id));
+            }
             if resolved.contains_key(&job.operation_id) {
                 continue;
             }
@@ -608,166 +630,22 @@ fn execute_pipeline<R: tauri::Runtime>(
             continue;
         }
 
-        let stage_started = utc_iso_timestamp();
-        run.stages[stage_index].status = PipelineStageStatus::Running;
-        run.stages[stage_index].started_at = Some(stage_started);
-
-        if stage.jobs.is_empty() {
-            run.stages[stage_index].status = PipelineStageStatus::Passed;
-            run.stages[stage_index].ended_at = Some(utc_iso_timestamp());
-            emit_run_update(&history, &on_event, &run);
-            continue;
-        }
-
-        let (tx, rx) = mpsc::channel::<JobCompletion>();
-        let mut started_count = 0usize;
-
-        for (job_index, job) in stage.jobs.iter().enumerate() {
-            if cancelled.load(Ordering::SeqCst) {
-                run.stages[stage_index].jobs[job_index].status = PipelineJobStatus::Skipped;
-                continue;
-            }
-
-            let Some(operation) = resolved_ops.get(&job.operation_id) else {
-                run.stages[stage_index].jobs[job_index].status = PipelineJobStatus::Failed;
-                run.stages[stage_index].jobs[job_index].ended_at = Some(utc_iso_timestamp());
-                run.stages[stage_index].jobs[job_index].error_summary =
-                    Some(format!("Missing operation: {}", job.operation_id));
-                pipeline_failed = true;
-                continue;
-            };
-
-            let process_run_id = format!("{}:{}", run.run_id, job.id);
-            let job_started = utc_iso_timestamp();
-            let start_request = build_job_start_request(
-                &process_run_id,
-                &context,
-                operation,
-                job,
-                &job_started,
-            );
-
-            run.stages[stage_index].jobs[job_index].process_run_id = Some(process_run_id.clone());
-            run.stages[stage_index].jobs[job_index].status = PipelineJobStatus::Running;
-            run.stages[stage_index].jobs[job_index].started_at = Some(job_started);
-
-            if let Ok(mut ids) = active_process_run_ids.lock() {
-                ids.push(process_run_id.clone());
-            }
-
-            let job_id = job.id.clone();
-            let process_run_id_for_sink = process_run_id.clone();
-            let on_event_for_sink = on_event.clone();
-            let tx_for_sink = tx.clone();
-            let active_ids_for_sink = Arc::clone(&active_process_run_ids);
-            let completed_sent = Arc::new(AtomicBool::new(false));
-
-            let sink: Arc<dyn Fn(ProcessEvent) + Send + Sync> = Arc::new(move |event| match event {
-                ProcessEvent::Started => {}
-                ProcessEvent::Output { data } => {
-                    send_pipeline_event(
-                        &on_event_for_sink,
-                        PipelineEvent::JobOutput {
-                            job_id: job_id.clone(),
-                            process_run_id: process_run_id_for_sink.clone(),
-                            data,
-                        },
-                    );
-                }
-                ProcessEvent::Completed { exit_code } => {
-                    if !completed_sent.swap(true, Ordering::SeqCst) {
-                        remove_active_process_id(&active_ids_for_sink, &process_run_id_for_sink);
-                        let (status, error_summary) = if exit_code == 0 {
-                            (PipelineJobStatus::Passed, None)
-                        } else {
-                            (
-                                PipelineJobStatus::Failed,
-                                Some(format!("Exited with code {exit_code}")),
-                            )
-                        };
-                        let _ = tx_for_sink.send(JobCompletion::Finished {
-                            job_id: job_id.clone(),
-                            status,
-                            exit_code: Some(exit_code),
-                            error_summary,
-                        });
-                    }
-                }
-                ProcessEvent::Stopped => {
-                    if !completed_sent.swap(true, Ordering::SeqCst) {
-                        remove_active_process_id(&active_ids_for_sink, &process_run_id_for_sink);
-                        let _ = tx_for_sink.send(JobCompletion::Finished {
-                            job_id: job_id.clone(),
-                            status: PipelineJobStatus::Cancelled,
-                            exit_code: None,
-                            error_summary: Some("Cancelled by user".to_string()),
-                        });
-                    }
-                }
-                ProcessEvent::Error { message } => {
-                    if !completed_sent.swap(true, Ordering::SeqCst) {
-                        remove_active_process_id(&active_ids_for_sink, &process_run_id_for_sink);
-                        let _ = tx_for_sink.send(JobCompletion::Finished {
-                            job_id: job_id.clone(),
-                            status: PipelineJobStatus::Failed,
-                            exit_code: None,
-                            error_summary: Some(message),
-                        });
-                    }
-                }
-            });
-
-            if let Err(error) = process_manager.start_with_sink(&app, start_request, sink) {
-                remove_active_process_id(&active_process_run_ids, &process_run_id);
-                run.stages[stage_index].jobs[job_index].status = PipelineJobStatus::Failed;
-                run.stages[stage_index].jobs[job_index].ended_at = Some(utc_iso_timestamp());
-                run.stages[stage_index].jobs[job_index].error_summary = Some(error);
-                pipeline_failed = true;
-            } else {
-                started_count += 1;
-            }
-        }
-
-        emit_run_update(&history, &on_event, &run);
-
-        for _ in 0..started_count {
-            let Ok(JobCompletion::Finished {
-                job_id,
-                status,
-                exit_code,
-                error_summary,
-            }) = rx.recv()
-            else {
-                break;
-            };
-
-            if let Some(job_run) = run.stages[stage_index]
-                .jobs
-                .iter_mut()
-                .find(|item| item.job_id == job_id)
-            {
-                job_run.status = status;
-                job_run.ended_at = Some(utc_iso_timestamp());
-                job_run.exit_code = exit_code;
-                job_run.error_summary = error_summary;
-            }
-
-            if status == PipelineJobStatus::Failed {
-                pipeline_failed = true;
-            }
-            emit_run_update(&history, &on_event, &run);
-        }
-
-        let stage_status = compute_stage_status(
-            &run.stages[stage_index].jobs,
-            cancelled.load(Ordering::SeqCst),
+        let stage_failed = run_stage(
+            &app,
+            &process_manager,
+            &history,
+            &mut run,
+            stage_index,
+            stage,
+            &context,
+            &resolved_ops,
+            &cancelled,
+            &active_process_run_ids,
+            &on_event,
         );
-        if stage_status == PipelineStageStatus::Failed {
+        if stage_failed {
             pipeline_failed = true;
         }
-        run.stages[stage_index].status = stage_status;
-        run.stages[stage_index].ended_at = Some(utc_iso_timestamp());
-        emit_run_update(&history, &on_event, &run);
     }
 
     run.status = if cancelled.load(Ordering::SeqCst) {
@@ -783,6 +661,236 @@ fn execute_pipeline<R: tauri::Runtime>(
         active.remove(&run.run_id);
     }
     emit_run_update(&history, &on_event, &run);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_stage<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    process_manager: &ProcessManager,
+    history: &Arc<Mutex<HashMap<String, PipelineRun>>>,
+    run: &mut PipelineRun,
+    stage_index: usize,
+    stage: &PipelineStage,
+    context: &PipelineWorkingContext,
+    resolved_ops: &HashMap<String, Value>,
+    cancelled: &Arc<AtomicBool>,
+    active_process_run_ids: &Arc<Mutex<Vec<String>>>,
+    on_event: &Channel<PipelineEvent>,
+) -> bool {
+    run.stages[stage_index].status = PipelineStageStatus::Running;
+    run.stages[stage_index].started_at = Some(utc_iso_timestamp());
+
+    if stage.jobs.is_empty() {
+        run.stages[stage_index].status = PipelineStageStatus::Passed;
+        run.stages[stage_index].ended_at = Some(utc_iso_timestamp());
+        emit_run_update(history, on_event, run);
+        return false;
+    }
+
+    let (tx, rx) = mpsc::channel::<JobCompletion>();
+    let mut started_count = 0usize;
+    let mut stage_failed = false;
+
+    for (job_index, job) in stage.jobs.iter().enumerate() {
+        if cancelled.load(Ordering::SeqCst) {
+            run.stages[stage_index].jobs[job_index].status = PipelineJobStatus::Skipped;
+            continue;
+        }
+
+        let Some(operation) = resolved_ops.get(&job.operation_id) else {
+            run.stages[stage_index].jobs[job_index].status = PipelineJobStatus::Failed;
+            run.stages[stage_index].jobs[job_index].ended_at = Some(utc_iso_timestamp());
+            run.stages[stage_index].jobs[job_index].error_summary =
+                Some(format!("Missing operation: {}", job.operation_id));
+            stage_failed = true;
+            continue;
+        };
+
+        let spawned = spawn_pipeline_job(
+            app,
+            process_manager,
+            &run.run_id,
+            &mut run.stages[stage_index].jobs[job_index],
+            job,
+            operation,
+            context,
+            cancelled,
+            active_process_run_ids,
+            &tx,
+            on_event,
+        );
+        match spawned {
+            Ok(()) => started_count += 1,
+            Err(error) => {
+                run.stages[stage_index].jobs[job_index].status = PipelineJobStatus::Failed;
+                run.stages[stage_index].jobs[job_index].ended_at = Some(utc_iso_timestamp());
+                run.stages[stage_index].jobs[job_index].error_summary = Some(error);
+                stage_failed = true;
+            }
+        }
+    }
+
+    emit_run_update(history, on_event, run);
+
+    for _ in 0..started_count {
+        let Ok(JobCompletion::Finished {
+            job_id,
+            status,
+            exit_code,
+            error_summary,
+        }) = rx.recv()
+        else {
+            break;
+        };
+
+        if let Some(job_run) = run.stages[stage_index]
+            .jobs
+            .iter_mut()
+            .find(|item| item.job_id == job_id)
+        {
+            job_run.status = status;
+            job_run.ended_at = Some(utc_iso_timestamp());
+            job_run.exit_code = exit_code;
+            job_run.error_summary = error_summary;
+        }
+
+        if status == PipelineJobStatus::Failed {
+            stage_failed = true;
+        }
+        emit_run_update(history, on_event, run);
+    }
+
+    let stage_status = compute_stage_status(
+        &run.stages[stage_index].jobs,
+        cancelled.load(Ordering::SeqCst),
+    );
+    if stage_status == PipelineStageStatus::Failed {
+        stage_failed = true;
+    }
+    run.stages[stage_index].status = stage_status;
+    run.stages[stage_index].ended_at = Some(utc_iso_timestamp());
+    emit_run_update(history, on_event, run);
+    stage_failed
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_pipeline_job<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    process_manager: &ProcessManager,
+    pipeline_run_id: &str,
+    job_run: &mut PipelineJobRun,
+    job: &PipelineJob,
+    operation: &Value,
+    context: &PipelineWorkingContext,
+    cancelled: &Arc<AtomicBool>,
+    active_process_run_ids: &Arc<Mutex<Vec<String>>>,
+    tx: &mpsc::Sender<JobCompletion>,
+    on_event: &Channel<PipelineEvent>,
+) -> Result<(), String> {
+    let process_run_id = format!("{pipeline_run_id}:{}", job.id);
+    let job_started = utc_iso_timestamp();
+    let start_request =
+        build_job_start_request(&process_run_id, context, operation, job, &job_started);
+
+    job_run.process_run_id = Some(process_run_id.clone());
+    job_run.status = PipelineJobStatus::Running;
+    job_run.started_at = Some(job_started);
+
+    if let Ok(mut ids) = active_process_run_ids.lock() {
+        ids.push(process_run_id.clone());
+    }
+
+    let on_event_for_sink = on_event.clone();
+    let sink = make_job_event_sink(
+        job.id.clone(),
+        process_run_id.clone(),
+        Arc::clone(active_process_run_ids),
+        tx.clone(),
+        Arc::new(move |event| send_pipeline_event(&on_event_for_sink, event)),
+    );
+
+    if let Err(error) = process_manager.start_with_sink(app, start_request, sink) {
+        remove_active_process_id(active_process_run_ids, &process_run_id);
+        return Err(error);
+    }
+
+    // Close the startup/cancellation race window: if cancellation arrived while
+    // `start_with_sink` was spawning the child, terminate it immediately.
+    if cancelled.load(Ordering::SeqCst)
+        && let Err(error) = process_manager.stop(&process_run_id)
+        && !error.starts_with("Unknown running process:")
+    {
+        remove_active_process_id(active_process_run_ids, &process_run_id);
+        return Err(format!(
+            "Pipeline cancelled during startup, but failed to stop job process: {error}"
+        ));
+    }
+
+    Ok(())
+}
+
+fn make_job_event_sink(
+    job_id: String,
+    process_run_id: String,
+    active_process_run_ids: Arc<Mutex<Vec<String>>>,
+    tx: mpsc::Sender<JobCompletion>,
+    emit_event: Arc<dyn Fn(PipelineEvent) + Send + Sync>,
+) -> Arc<dyn Fn(ProcessEvent) + Send + Sync> {
+    let completed_sent = Arc::new(AtomicBool::new(false));
+    Arc::new(move |event| match event {
+        ProcessEvent::Started => {}
+        ProcessEvent::Warning { message } => {
+            eprintln!("Pipeline job {job_id} ({process_run_id}) warning: {message}");
+        }
+        ProcessEvent::Output { data } => {
+            emit_event(PipelineEvent::JobOutput {
+                job_id: job_id.clone(),
+                process_run_id: process_run_id.clone(),
+                data,
+            });
+        }
+        ProcessEvent::Completed { exit_code } => {
+            if !completed_sent.swap(true, Ordering::SeqCst) {
+                remove_active_process_id(&active_process_run_ids, &process_run_id);
+                let (status, error_summary) = if exit_code == 0 {
+                    (PipelineJobStatus::Passed, None)
+                } else {
+                    (
+                        PipelineJobStatus::Failed,
+                        Some(format!("Exited with code {exit_code}")),
+                    )
+                };
+                let _ = tx.send(JobCompletion::Finished {
+                    job_id: job_id.clone(),
+                    status,
+                    exit_code: Some(exit_code),
+                    error_summary,
+                });
+            }
+        }
+        ProcessEvent::Stopped => {
+            if !completed_sent.swap(true, Ordering::SeqCst) {
+                remove_active_process_id(&active_process_run_ids, &process_run_id);
+                let _ = tx.send(JobCompletion::Finished {
+                    job_id: job_id.clone(),
+                    status: PipelineJobStatus::Cancelled,
+                    exit_code: None,
+                    error_summary: Some("Cancelled by user".to_string()),
+                });
+            }
+        }
+        ProcessEvent::Error { message } => {
+            if !completed_sent.swap(true, Ordering::SeqCst) {
+                remove_active_process_id(&active_process_run_ids, &process_run_id);
+                let _ = tx.send(JobCompletion::Finished {
+                    job_id: job_id.clone(),
+                    status: PipelineJobStatus::Failed,
+                    exit_code: None,
+                    error_summary: Some(message),
+                });
+            }
+        }
+    })
 }
 
 fn mark_stage_skipped(stage: &mut PipelineStageRun) {
@@ -1065,5 +1173,62 @@ mod tests {
         mark_stage_skipped(&mut skipped_stage);
         assert_eq!(skipped_stage.status, PipelineStageStatus::Skipped);
         assert_eq!(skipped_stage.jobs[0].status, PipelineJobStatus::Skipped);
+    }
+
+    #[test]
+    fn rejects_duplicate_job_ids_before_execution() {
+        let dir = temp_dir("dev-dock-dup-job-ids");
+        let context = sample_context(&dir, "/tmp/repo/.git");
+        let mut pipeline = sample_pipeline("/tmp/repo/.git");
+        pipeline.stages[1].jobs[0].id = "job-1".to_string();
+
+        let ops = vec![
+            json!({"id": "op-1", "name": "Build", "source": "discovered"}),
+            json!({"id": "op-2", "name": "Test", "source": "discovered"}),
+        ];
+
+        let err = validate_pipeline_for_context(&pipeline, &context, &ops, &[]).unwrap_err();
+        assert!(err.contains("Duplicate pipeline job ID"));
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn job_event_sink_ignores_non_terminal_warnings_and_handles_completion() {
+        let (tx, rx) = mpsc::channel();
+        let active_ids = Arc::new(Mutex::new(vec!["run:job-1".to_string()]));
+        let sink = make_job_event_sink(
+            "job-1".to_string(),
+            "run:job-1".to_string(),
+            Arc::clone(&active_ids),
+            tx,
+            Arc::new(|_| {}),
+        );
+
+        sink(ProcessEvent::Warning {
+            message: "Could not persist run: disk full".to_string(),
+        });
+        assert!(rx.try_recv().is_err());
+        assert_eq!(active_ids.lock().unwrap().len(), 1);
+
+        sink(ProcessEvent::Completed { exit_code: 0 });
+        let JobCompletion::Finished {
+            job_id,
+            status,
+            exit_code,
+            error_summary,
+        } = rx.recv().unwrap();
+        assert_eq!(job_id, "job-1");
+        assert_eq!(status, PipelineJobStatus::Passed);
+        assert_eq!(exit_code, Some(0));
+        assert!(error_summary.is_none());
+        assert!(active_ids.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn stop_race_classifier_distinguishes_benign_races_from_os_errors() {
+        assert!(is_benign_stop_race("Unknown running process: r1"));
+        assert!(is_benign_stop_race("Process r1 is still starting"));
+        assert!(!is_benign_stop_race("Could not terminate process group 42: EPERM"));
     }
 }

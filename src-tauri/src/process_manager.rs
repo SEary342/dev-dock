@@ -70,6 +70,9 @@ pub enum ProcessEvent {
         exit_code: u32,
     },
     Stopped,
+    Warning {
+        message: String,
+    },
     Error {
         message: String,
     },
@@ -80,6 +83,27 @@ struct ActiveRun {
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
     process_group_leader: Option<u32>,
     stopped: Arc<AtomicBool>,
+}
+
+enum RunEntry {
+    Starting,
+    Active(ActiveRun),
+}
+
+struct RunReservationGuard<'a> {
+    runs: &'a Arc<Mutex<HashMap<String, RunEntry>>>,
+    run_id: &'a str,
+    active: bool,
+}
+
+impl Drop for RunReservationGuard<'_> {
+    fn drop(&mut self) {
+        if self.active
+            && let Ok(mut runs) = self.runs.lock()
+        {
+            runs.remove(self.run_id);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -114,7 +138,7 @@ pub struct RecentRun {
 
 #[derive(Clone, Default)]
 pub struct ProcessManager {
-    runs: Arc<Mutex<HashMap<String, ActiveRun>>>,
+    runs: Arc<Mutex<HashMap<String, RunEntry>>>,
     recent: Arc<Mutex<HashMap<String, RecentRun>>>,
     config_lock: Arc<Mutex<()>>,
 }
@@ -148,9 +172,11 @@ pub fn resize_pty(
         .runs
         .lock()
         .map_err(|_| "Process manager mutex poisoned")?;
-    let run = runs
-        .get(&run_id)
-        .ok_or_else(|| format!("Unknown running process: {run_id}"))?;
+    let run = match runs.get(&run_id) {
+        Some(RunEntry::Active(run)) => run,
+        Some(RunEntry::Starting) => return Err(format!("Process {run_id} is still starting")),
+        None => return Err(format!("Unknown running process: {run_id}")),
+    };
     run.master
         .as_ref()
         .ok_or_else(|| format!("Run {run_id} does not use a PTY"))?
@@ -223,6 +249,18 @@ impl ProcessManager {
         build_command_plan(app, request).map(|_| ())
     }
 
+    fn reserve_run_id(&self, run_id: &str) -> Result<(), String> {
+        let mut runs = self
+            .runs
+            .lock()
+            .map_err(|_| "Process manager mutex poisoned")?;
+        if runs.contains_key(run_id) {
+            return Err(format!("A process is already running for {run_id}"));
+        }
+        runs.insert(run_id.to_string(), RunEntry::Starting);
+        Ok(())
+    }
+
     pub(crate) fn start_with_sink<R: tauri::Runtime>(
         &self,
         app: &tauri::AppHandle<R>,
@@ -232,17 +270,12 @@ impl ProcessManager {
         if request.run_id.trim().is_empty() {
             return Err("Run ID cannot be empty".to_string());
         }
-        if self
-            .runs
-            .lock()
-            .map_err(|_| "Process manager mutex poisoned")?
-            .contains_key(&request.run_id)
-        {
-            return Err(format!(
-                "A process is already running for {}",
-                request.run_id
-            ));
-        }
+        self.reserve_run_id(&request.run_id)?;
+        let mut reservation = RunReservationGuard {
+            runs: &self.runs,
+            run_id: &request.run_id,
+            active: true,
+        };
 
         let plan = build_command_plan(app, &request)?;
         let stopped = Arc::new(AtomicBool::new(false));
@@ -377,7 +410,8 @@ impl ProcessManager {
         if let Err(error) =
             Self::persist_recent_run(app, &self.config_lock, &self.recent, &request.run_id)
         {
-            on_event(ProcessEvent::Error {
+            eprintln!("Could not persist run {}: {error}", request.run_id);
+            on_event(ProcessEvent::Warning {
                 message: format!("Could not persist run: {error}"),
             });
         }
@@ -387,13 +421,14 @@ impl ProcessManager {
             .map_err(|_| "Process manager mutex poisoned")?
             .insert(
                 request.run_id.clone(),
-                ActiveRun {
+                RunEntry::Active(ActiveRun {
                     master,
                     killer,
                     process_group_leader,
                     stopped: Arc::clone(&stopped),
-                },
+                }),
             );
+        reservation.active = false;
 
         on_event(ProcessEvent::Started);
 
@@ -401,17 +436,28 @@ impl ProcessManager {
         let recent = Arc::clone(&self.recent);
         let config_lock = Arc::clone(&self.config_lock);
         let app = app.clone();
-        let run_id = request.run_id;
+        let run_id = request.run_id.clone();
+        let is_pty = request.pty;
         thread::spawn(move || {
             let mut child = child;
             let mut buffer = [0_u8; 4096];
-            while let Ok(count) = reader.read(&mut buffer) {
-                if count == 0 {
-                    break;
+            let mut read_error: Option<String> = None;
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => {
+                        on_event(ProcessEvent::Output {
+                            data: String::from_utf8_lossy(&buffer[..count]).into_owned(),
+                        });
+                    }
+                    Err(error) => {
+                        if is_pty && is_pty_eof(&error) {
+                            break;
+                        }
+                        read_error = Some(format!("Could not read process output: {error}"));
+                        break;
+                    }
                 }
-                on_event(ProcessEvent::Output {
-                    data: String::from_utf8_lossy(&buffer[..count]).into_owned(),
-                });
             }
 
             let status = child.wait();
@@ -420,6 +466,16 @@ impl ProcessManager {
                 on_event(ProcessEvent::Stopped);
                 Self::update_recent_status(&recent, &run_id, RunStatus::Stopped);
                 Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
+            } else if let Some(message) = read_error {
+                Self::update_recent_status(
+                    &recent,
+                    &run_id,
+                    RunStatus::Failed {
+                        message: message.clone(),
+                    },
+                );
+                Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
+                on_event(ProcessEvent::Error { message });
             } else {
                 match status {
                     Ok(status) => {
@@ -521,9 +577,11 @@ impl ProcessManager {
             .runs
             .lock()
             .map_err(|_| "Process manager mutex poisoned")?;
-        let run = runs
-            .get_mut(run_id)
-            .ok_or_else(|| format!("Unknown running process: {run_id}"))?;
+        let run = match runs.get_mut(run_id) {
+            Some(RunEntry::Active(run)) => run,
+            Some(RunEntry::Starting) => return Err(format!("Process {run_id} is still starting")),
+            None => return Err(format!("Unknown running process: {run_id}")),
+        };
         run.stopped.store(true, Ordering::SeqCst);
 
         #[cfg(unix)]
@@ -569,24 +627,41 @@ impl ProcessManager {
     }
 }
 
+const CAPTURED_OUTPUT_CHANNEL_CAPACITY: usize = 256;
+
 struct CapturedOutput {
-    receiver: mpsc::Receiver<Vec<u8>>,
+    receiver: mpsc::Receiver<Result<Vec<u8>, std::io::Error>>,
     pending: Vec<u8>,
 }
 
 impl CapturedOutput {
     fn new(stdout: std::process::ChildStdout, stderr: std::process::ChildStderr) -> Self {
-        let (sender, receiver) = mpsc::channel();
-        for mut stream in [Box::new(stdout) as Box<dyn Read + Send>, Box::new(stderr)] {
+        let (sender, receiver) = mpsc::sync_channel(CAPTURED_OUTPUT_CHANNEL_CAPACITY);
+        Self::from_readers(Box::new(stdout), Box::new(stderr), sender, receiver)
+    }
+
+    fn from_readers(
+        stdout: Box<dyn Read + Send>,
+        stderr: Box<dyn Read + Send>,
+        sender: mpsc::SyncSender<Result<Vec<u8>, std::io::Error>>,
+        receiver: mpsc::Receiver<Result<Vec<u8>, std::io::Error>>,
+    ) -> Self {
+        for mut stream in [stdout, stderr] {
             let sender = sender.clone();
             thread::spawn(move || {
                 let mut buffer = [0_u8; 4096];
-                while let Ok(count) = stream.read(&mut buffer) {
-                    if count == 0 {
-                        break;
-                    }
-                    if sender.send(buffer[..count].to_vec()).is_err() {
-                        break;
+                loop {
+                    match stream.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(count) => {
+                            if sender.send(Ok(buffer[..count].to_vec())).is_err() {
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            let _ = sender.send(Err(error));
+                            break;
+                        }
                     }
                 }
             });
@@ -603,7 +678,8 @@ impl Read for CapturedOutput {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         if self.pending.is_empty() {
             self.pending = match self.receiver.recv() {
-                Ok(chunk) => chunk,
+                Ok(Ok(chunk)) => chunk,
+                Ok(Err(error)) => return Err(error),
                 Err(_) => return Ok(0),
             };
         }
@@ -611,6 +687,18 @@ impl Read for CapturedOutput {
         buffer[..count].copy_from_slice(&self.pending[..count]);
         self.pending.drain(..count);
         Ok(count)
+    }
+}
+
+fn is_pty_eof(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::EIO)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
     }
 }
 
@@ -934,7 +1022,26 @@ fn validate_relative_path(path: PathBuf, root: &Path) -> Result<PathBuf, String>
             path.display()
         ));
     }
-    Ok(path)
+    let canonical_root = root.canonicalize().map_err(|error| {
+        format!(
+            "Could not resolve root directory {}: {error}",
+            root.display()
+        )
+    })?;
+    let canonical_path = path.canonicalize().map_err(|error| {
+        format!(
+            "Path does not exist at {}: {error}",
+            path.display()
+        )
+    })?;
+    if !canonical_path.starts_with(&canonical_root) {
+        return Err(format!(
+            "Path resolves outside {}: {}",
+            canonical_root.display(),
+            canonical_path.display()
+        ));
+    }
+    Ok(canonical_path)
 }
 
 fn resolve_login_shell_path() -> Option<String> {
@@ -1040,5 +1147,70 @@ mod tests {
         assert_eq!(value["status"]["status"], "success");
         assert_eq!(value["status"]["exitCode"], 0);
         assert_eq!(restored.run_id, run.run_id);
+    }
+
+    #[test]
+    fn reserve_run_id_prevents_concurrent_duplicates_and_rolls_back_on_drop() {
+        let manager = ProcessManager::default();
+        manager.reserve_run_id("run-1").unwrap();
+
+        let err = manager.reserve_run_id("run-1").unwrap_err();
+        assert!(err.contains("already running"));
+
+        {
+            let _guard = RunReservationGuard {
+                runs: &manager.runs,
+                run_id: "run-1",
+                active: true,
+            };
+        }
+
+        // Reservation was rolled back on guard drop, so run-1 can be reserved again.
+        manager.reserve_run_id("run-1").unwrap();
+    }
+
+    #[test]
+    fn captured_output_propagates_read_errors() {
+        struct FailingReader;
+        impl Read for FailingReader {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "pipe broke"))
+            }
+        }
+        struct EmptyReader;
+        impl Read for EmptyReader {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Ok(0)
+            }
+        }
+
+        let (sender, receiver) = mpsc::sync_channel(4);
+        let mut output = CapturedOutput::from_readers(
+            Box::new(FailingReader),
+            Box::new(EmptyReader),
+            sender,
+            receiver,
+        );
+        let mut buf = [0_u8; 64];
+        let err = output.read(&mut buf).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validate_relative_path_rejects_symlinks_escaping_root() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("dev-dock-symlink-test-{}", std::process::id()));
+        let root = base.join("root");
+        let outside = base.join("outside.sh");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&outside, "#!/bin/sh\n").unwrap();
+        symlink(&outside, root.join("escape.sh")).unwrap();
+
+        let err = validate_relative_path(root.join("escape.sh"), &root).unwrap_err();
+        assert!(err.contains("resolves outside"));
+
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

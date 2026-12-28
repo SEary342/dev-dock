@@ -76,6 +76,9 @@ export function useProcessRuns({
       )
     } else if (event.kind === "stopped") {
       emitTerminalOutput(runId, "\r\nProcess stopped")
+    } else if (event.kind === "warning") {
+      emitTerminalOutput(runId, `\r\n! ${event.message}`)
+      return
     } else if (event.kind === "error") {
       emitTerminalOutput(runId, `\r\n! ${event.message}`)
     }

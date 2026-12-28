@@ -113,6 +113,7 @@ export type ProcessEvent =
   | { kind: "output"; data: string }
   | { kind: "completed"; exitCode: number }
   | { kind: "stopped" }
+  | { kind: "warning"; message: string }
   | { kind: "error"; message: string }
 
 type RecentRunStatus =
