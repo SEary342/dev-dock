@@ -243,23 +243,7 @@ pub fn cancel_pipeline_run(
     process_manager: State<'_, ProcessManager>,
     run_id: String,
 ) -> Result<(), String> {
-    let (cancelled, process_run_ids) = {
-        let active_runs = pipeline_manager
-            .active_runs
-            .lock()
-            .map_err(|_| "Pipeline manager mutex poisoned")?;
-        let active = active_runs
-            .get(&run_id)
-            .ok_or_else(|| format!("Unknown active pipeline run: {run_id}"))?;
-        let process_run_ids = active
-            .active_process_run_ids
-            .lock()
-            .map_err(|_| "Pipeline active processes mutex poisoned")?
-            .clone();
-        (Arc::clone(&active.cancelled), process_run_ids)
-    };
-
-    cancelled.store(true, Ordering::SeqCst);
+    let process_run_ids = request_pipeline_cancellation(&pipeline_manager.active_runs, &run_id)?;
     let mut stop_errors = Vec::new();
     for process_run_id in process_run_ids {
         if let Err(error) = process_manager.stop(&process_run_id)
@@ -275,6 +259,28 @@ pub fn cancel_pipeline_run(
         ));
     }
     Ok(())
+}
+
+fn request_pipeline_cancellation(
+    active_runs: &Arc<Mutex<HashMap<String, ActivePipelineRun>>>,
+    run_id: &str,
+) -> Result<Vec<String>, String> {
+    let active_runs = active_runs
+        .lock()
+        .map_err(|_| "Pipeline manager mutex poisoned")?;
+    let active = active_runs
+        .get(run_id)
+        .ok_or_else(|| format!("Unknown active pipeline run: {run_id}"))?;
+    // Set `cancelled` before snapshotting `active_process_run_ids` so any job
+    // registering after the snapshot is guaranteed to observe `cancelled == true`
+    // in its post-start check.
+    active.cancelled.store(true, Ordering::SeqCst);
+    let process_run_ids = active
+        .active_process_run_ids
+        .lock()
+        .map_err(|_| "Pipeline active processes mutex poisoned")?
+        .clone();
+    Ok(process_run_ids)
 }
 
 fn is_benign_stop_race(error: &str) -> bool {
@@ -744,10 +750,7 @@ fn run_stage<R: tauri::Runtime>(
             .iter_mut()
             .find(|item| item.job_id == job_id)
         {
-            job_run.status = status;
-            job_run.ended_at = Some(utc_iso_timestamp());
-            job_run.exit_code = exit_code;
-            job_run.error_summary = error_summary;
+            apply_job_completion(job_run, status, exit_code, error_summary);
         }
 
         if status == PipelineJobStatus::Failed {
@@ -812,17 +815,39 @@ fn spawn_pipeline_job<R: tauri::Runtime>(
 
     // Close the startup/cancellation race window: if cancellation arrived while
     // `start_with_sink` was spawning the child, terminate it immediately.
-    if cancelled.load(Ordering::SeqCst)
-        && let Err(error) = process_manager.stop(&process_run_id)
-        && !error.starts_with("Unknown running process:")
-    {
-        remove_active_process_id(active_process_run_ids, &process_run_id);
-        return Err(format!(
-            "Pipeline cancelled during startup, but failed to stop job process: {error}"
-        ));
+    // Keep `process_run_id` registered and return `Ok(())` even if `stop()` fails
+    // so the stage still waits for the running process instead of orphaning it.
+    if cancelled.load(Ordering::SeqCst) {
+        apply_post_start_cancellation(process_manager.stop(&process_run_id), job_run);
     }
 
     Ok(())
+}
+
+fn apply_post_start_cancellation(stop_result: Result<(), String>, job_run: &mut PipelineJobRun) {
+    if let Err(error) = stop_result
+        && !error.starts_with("Unknown running process:")
+    {
+        job_run.error_summary = Some(format!(
+            "Pipeline cancelled during startup, but failed to stop job process: {error}"
+        ));
+    }
+}
+
+fn apply_job_completion(
+    job_run: &mut PipelineJobRun,
+    status: PipelineJobStatus,
+    exit_code: Option<u32>,
+    error_summary: Option<String>,
+) {
+    job_run.status = status;
+    job_run.ended_at = Some(utc_iso_timestamp());
+    job_run.exit_code = exit_code;
+    job_run.error_summary = match (job_run.error_summary.take(), error_summary) {
+        (Some(existing), Some(new_err)) => Some(format!("{existing}; {new_err}")),
+        (Some(existing), None) => Some(existing),
+        (None, new_err) => new_err,
+    };
 }
 
 fn make_job_event_sink(
@@ -1226,5 +1251,85 @@ mod tests {
         assert!(is_benign_stop_race("Unknown running process: r1"));
         assert!(is_benign_stop_race("Process r1 is still starting"));
         assert!(!is_benign_stop_race("Could not terminate process group 42: EPERM"));
+    }
+
+    #[test]
+    fn post_start_cancellation_failure_preserves_tracking_and_error_summary() {
+        let mut job_run = PipelineJobRun {
+            job_id: "job-1".to_string(),
+            operation_id: "op-1".to_string(),
+            operation_name: "Build".to_string(),
+            process_run_id: Some("run-1:job-1".to_string()),
+            status: PipelineJobStatus::Running,
+            started_at: Some("2026-01-01T00:00:00.000Z".to_string()),
+            ended_at: None,
+            exit_code: None,
+            error_summary: None,
+        };
+
+        // Simulate cancellation arriving during startup and stop() failing with EPERM.
+        apply_post_start_cancellation(
+            Err("Could not terminate process group 42: EPERM".to_string()),
+            &mut job_run,
+        );
+        assert!(
+            job_run
+                .error_summary
+                .as_deref()
+                .unwrap()
+                .contains("failed to stop job process")
+        );
+
+        // When the process eventually exits 0, the cancellation-failure warning is preserved.
+        apply_job_completion(&mut job_run, PipelineJobStatus::Passed, Some(0), None);
+        assert_eq!(job_run.status, PipelineJobStatus::Passed);
+        assert!(
+            job_run
+                .error_summary
+                .as_deref()
+                .unwrap()
+                .contains("Pipeline cancelled during startup, but failed to stop job process")
+        );
+    }
+
+    #[test]
+    fn cancellation_sets_flag_before_snapshot_closing_startup_race() {
+        use std::sync::Barrier;
+
+        let active_runs = Arc::new(Mutex::new(HashMap::new()));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let active_process_run_ids = Arc::new(Mutex::new(vec!["run-1:job-existing".to_string()]));
+
+        active_runs.lock().unwrap().insert(
+            "run-1".to_string(),
+            ActivePipelineRun {
+                cancelled: Arc::clone(&cancelled),
+                active_process_run_ids: Arc::clone(&active_process_run_ids),
+            },
+        );
+
+        let barrier = Arc::new(Barrier::new(2));
+        let barrier_worker = Arc::clone(&barrier);
+        let ids_worker = Arc::clone(&active_process_run_ids);
+        let cancelled_worker = Arc::clone(&cancelled);
+
+        // Worker thread waits until cancellation has completed its snapshot, then
+        // registers a new process ID and performs the post-start cancellation check.
+        let handle = thread::spawn(move || {
+            barrier_worker.wait();
+            ids_worker
+                .lock()
+                .unwrap()
+                .push("run-1:job-late".to_string());
+            cancelled_worker.load(Ordering::SeqCst)
+        });
+
+        let snapshot = request_pipeline_cancellation(&active_runs, "run-1").unwrap();
+        assert_eq!(snapshot, vec!["run-1:job-existing".to_string()]);
+        assert!(cancelled.load(Ordering::SeqCst));
+
+        barrier.wait();
+        let saw_cancelled_after_snapshot = handle.join().unwrap();
+        assert!(saw_cancelled_after_snapshot);
     }
 }

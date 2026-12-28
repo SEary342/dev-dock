@@ -56,6 +56,45 @@ impl RunningChild {
             Self::Captured(child) => child.wait().map(Into::into),
         }
     }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Pty(child) => child.kill(),
+            Self::Captured(child) => child.kill(),
+        }
+    }
+}
+
+struct ChildCleanupGuard {
+    child: Option<RunningChild>,
+    process_group_leader: Option<u32>,
+}
+
+impl ChildCleanupGuard {
+    fn new(child: RunningChild, process_group_leader: Option<u32>) -> Self {
+        Self {
+            child: Some(child),
+            process_group_leader,
+        }
+    }
+
+    fn disarm(&mut self) -> Option<RunningChild> {
+        self.process_group_leader = None;
+        self.child.take()
+    }
+}
+
+impl Drop for ChildCleanupGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            #[cfg(unix)]
+            if let Some(pid) = self.process_group_leader {
+                let _ = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -290,11 +329,11 @@ impl ProcessManager {
         };
 
         let stopped = Arc::new(AtomicBool::new(false));
-        let (master, killer, process_group_leader, child, mut reader): (
+        let (master, killer, process_group_leader, mut child_guard, mut reader): (
             Option<Box<dyn MasterPty>>,
             Option<Box<dyn ChildKiller + Send + Sync>>,
             Option<u32>,
-            RunningChild,
+            ChildCleanupGuard,
             Box<dyn Read + Send>,
         ) = if request.pty {
             let pty_system = native_pty_system();
@@ -318,6 +357,8 @@ impl ProcessManager {
                 .map_err(|error| format!("Could not start command: {error}"))?;
             let killer = child.clone_killer();
             let process_group_leader = pair.master.process_group_leader().map(|pid| pid as u32);
+            let child_guard =
+                ChildCleanupGuard::new(RunningChild::Pty(child), process_group_leader);
             let reader = pair
                 .master
                 .try_clone_reader()
@@ -337,7 +378,7 @@ impl ProcessManager {
                 Some(pair.master),
                 Some(killer),
                 process_group_leader,
-                RunningChild::Pty(child),
+                child_guard,
                 reader,
             )
         } else {
@@ -358,33 +399,44 @@ impl ProcessManager {
                 use std::os::unix::process::CommandExt;
                 command.process_group(0);
             }
-            let mut child = command
+            let child = command
                 .spawn()
                 .map_err(|error| format!("Could not start command: {error}"))?;
             let process_group_leader = child.id();
+            let mut child_guard =
+                ChildCleanupGuard::new(RunningChild::Captured(child), Some(process_group_leader));
             if let Some(stdin) = plan.stdin {
-                let mut writer = child
-                    .stdin
-                    .take()
-                    .ok_or_else(|| "Could not open process stdin".to_string())?;
+                let mut writer = match child_guard.child.as_mut() {
+                    Some(RunningChild::Captured(c)) => c
+                        .stdin
+                        .take()
+                        .ok_or_else(|| "Could not open process stdin".to_string())?,
+                    _ => unreachable!(),
+                };
                 thread::spawn(move || {
                     let _ = std::io::Write::write_all(&mut writer, stdin.as_bytes());
                 });
             }
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or_else(|| "Could not capture process stdout".to_string())?;
-            let stderr = child
-                .stderr
-                .take()
-                .ok_or_else(|| "Could not capture process stderr".to_string())?;
+            let stdout = match child_guard.child.as_mut() {
+                Some(RunningChild::Captured(c)) => c
+                    .stdout
+                    .take()
+                    .ok_or_else(|| "Could not capture process stdout".to_string())?,
+                _ => unreachable!(),
+            };
+            let stderr = match child_guard.child.as_mut() {
+                Some(RunningChild::Captured(c)) => c
+                    .stderr
+                    .take()
+                    .ok_or_else(|| "Could not capture process stderr".to_string())?,
+                _ => unreachable!(),
+            };
             let reader: Box<dyn Read + Send> = Box::new(CapturedOutput::new(stdout, stderr));
             (
                 None,
                 None,
                 Some(process_group_leader),
-                RunningChild::Captured(child),
+                child_guard,
                 reader,
             )
         };
@@ -443,6 +495,9 @@ impl ProcessManager {
                 }),
             );
         reservation.active = false;
+        let mut child = child_guard
+            .disarm()
+            .ok_or_else(|| "Process handle missing after startup".to_string())?;
 
         on_event(ProcessEvent::Started);
 
@@ -452,26 +507,32 @@ impl ProcessManager {
         let run_id = request.run_id.clone();
         let is_pty = request.pty;
         thread::spawn(move || {
-            let mut child = child;
             let mut buffer = [0_u8; 4096];
             let mut read_error: Option<String> = None;
             loop {
                 match reader.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(count) => {
-                        on_event(ProcessEvent::Output {
-                            data: String::from_utf8_lossy(&buffer[..count]).into_owned(),
-                        });
+                        if read_error.is_none() {
+                            on_event(ProcessEvent::Output {
+                                data: String::from_utf8_lossy(&buffer[..count]).into_owned(),
+                            });
+                        }
                     }
                     Err(error) => {
                         if is_pty && is_pty_eof(&error) {
                             break;
                         }
-                        read_error = Some(format!("Could not read process output: {error}"));
-                        break;
+                        if read_error.is_none() {
+                            read_error = Some(format!("Could not read process output: {error}"));
+                        }
+                        if is_pty {
+                            break;
+                        }
                     }
                 }
             }
+            drop(reader);
 
             let status = child.wait();
             let stopped_now = stopped.load(Ordering::SeqCst);
@@ -1206,6 +1267,91 @@ mod tests {
         let mut buf = [0_u8; 64];
         let err = output.read(&mut buf).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn captured_output_drains_healthy_stream_after_other_stream_errors() {
+        struct FailingReader;
+        impl Read for FailingReader {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "pipe broke"))
+            }
+        }
+        struct BurstReader {
+            remaining: usize,
+        }
+        impl Read for BurstReader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.remaining == 0 {
+                    return Ok(0);
+                }
+                let n = buf.len().min(self.remaining);
+                buf[..n].fill(b'x');
+                self.remaining -= n;
+                Ok(n)
+            }
+        }
+
+        // Small bounded channel (capacity 2) with 32KB burst: would deadlock if not drained.
+        let (sender, receiver) = mpsc::sync_channel(2);
+        let mut output = CapturedOutput::from_readers(
+            Box::new(FailingReader),
+            Box::new(BurstReader {
+                remaining: 32 * 1024,
+            }),
+            sender,
+            receiver,
+        );
+
+        let mut buf = [0_u8; 4096];
+        let mut saw_error = false;
+        let mut drained_bytes = 0usize;
+        loop {
+            match output.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => drained_bytes += n,
+                Err(_) => saw_error = true,
+            }
+        }
+        assert!(saw_error);
+        assert_eq!(drained_bytes, 32 * 1024);
+    }
+
+    #[test]
+    fn child_cleanup_guard_kills_and_reaps_child_on_drop() {
+        #[cfg(unix)]
+        let mut command = Command::new("sleep");
+        #[cfg(unix)]
+        let guarded = {
+            use std::os::unix::process::CommandExt;
+            command
+                .arg("10")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()
+                .unwrap()
+        };
+        #[cfg(not(unix))]
+        let guarded = Command::new("sleep")
+            .arg("10")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let guarded_pid = guarded.id();
+        assert_ne!(guarded_pid, 0);
+        {
+            let _guard = ChildCleanupGuard::new(RunningChild::Captured(guarded), Some(guarded_pid));
+        }
+
+        #[cfg(unix)]
+        {
+            // waitpid should return ECHILD because the guard already reaped it.
+            let mut status: libc::c_int = 0;
+            let res = unsafe { libc::waitpid(guarded_pid as libc::pid_t, &mut status, libc::WNOHANG) };
+            assert_eq!(res, -1);
+        }
     }
 
     #[cfg(unix)]
