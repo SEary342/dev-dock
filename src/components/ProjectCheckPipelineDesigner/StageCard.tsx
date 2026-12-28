@@ -15,10 +15,10 @@ import {
 import AddIcon from "@mui/icons-material/Add"
 import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined"
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined"
-import ReplayIcon from "@mui/icons-material/Replay"
 import TerminalIcon from "@mui/icons-material/Terminal"
 import StatusChip from "./StatusChip"
 import type { JobStatus, StageCardProps, StageStatus } from "./types"
+import { getRunAction } from "./utils"
 
 function jobDotColor(status: JobStatus): string {
   switch (status) {
@@ -52,7 +52,7 @@ export default function StageCard({
 }: StageCardProps) {
   const [isEditing, setIsEditing] = useState(false)
   const stageStatus: StageStatus = stageRun?.status ?? "ready"
-  const stageAction = stageStatus === "ready" ? "Run" : "Retry"
+  const stageAction = getRunAction(stageStatus)
   const canStageAction =
     stageStatus === "ready" ||
     stageStatus === "passed" ||
@@ -119,15 +119,15 @@ export default function StageCard({
           <StatusChip status={stageStatus} />
 
           {canStageAction && (
-            <Tooltip title={`${stageAction} stage`}>
+            <Tooltip title={`${stageAction.label} stage`}>
               <span>
                 <IconButton
                   size="small"
                   disabled={isRunning}
                   onClick={onRetryStage}
-                  aria-label={`${stageAction} ${stage.name}`}
+                  aria-label={`${stageAction.label} ${stage.name}`}
                 >
-                  <ReplayIcon sx={{ fontSize: 18 }} />
+                  {stageAction.icon}
                 </IconButton>
               </span>
             </Tooltip>
@@ -186,7 +186,7 @@ export default function StageCard({
           stage.jobs.map((job, jobIndex) => {
             const jobRun = stageRun?.jobs.find((item) => item.jobId === job.id)
             const jobStatus: JobStatus = jobRun?.status ?? "ready"
-            const jobAction = jobStatus === "ready" ? "Run" : "Retry"
+            const jobAction = getRunAction(jobStatus, 16)
             const canJobAction =
               jobStatus === "ready" ||
               jobStatus === "passed" ||
@@ -244,14 +244,14 @@ export default function StageCard({
                   <StatusChip status={jobStatus} />
 
                   {canJobAction && (
-                    <Tooltip title={`${jobAction} job`}>
+                    <Tooltip title={`${jobAction.label} job`}>
                       <IconButton
                         size="small"
                         disabled={isRunning}
                         onClick={() => onRetryJob(job.id)}
-                        aria-label={`${jobAction} ${jobRun?.operationName ?? operationName}`}
+                        aria-label={`${jobAction.label} ${jobRun?.operationName ?? operationName}`}
                       >
-                        <ReplayIcon sx={{ fontSize: 16 }} />
+                        {jobAction.icon}
                       </IconButton>
                     </Tooltip>
                   )}
