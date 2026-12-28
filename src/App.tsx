@@ -190,6 +190,11 @@ function App() {
     const selectedContext = contexts.find((context) => context.id === contextId)
     setActiveContextId(contextId)
     setActiveArea("project")
+    try {
+      window.localStorage.setItem("devdock.lastActiveContextId", contextId)
+    } catch {
+      // Ignore storage errors in restricted environments.
+    }
 
     if (!selectedContext) return
     if (!selectedContext.trusted) setTrustPromptContextId(contextId)

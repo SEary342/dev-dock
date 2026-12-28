@@ -127,15 +127,19 @@ export function ProjectCheckPipelineDesigner({
           <Stack
             direction="row"
             spacing={1}
-            sx={{ alignItems: "center", justifyContent: "flex-end" }}
+            sx={{ alignItems: "center", justifyContent: "flex-end", flexShrink: 0 }}
           >
             {pipelineRun && (
-              <Stack spacing={0} sx={{ mr: 1 }}>
-                <Typography variant="caption" color="text.secondary">
+              <Stack
+                direction="row"
+                spacing={0.75}
+                sx={{ alignItems: "baseline", mr: 1, minWidth: 0 }}
+              >
+                <Typography variant="caption" color="text.secondary" noWrap>
                   Last run ({pipelineRun.contextLabel}
                   {pipelineRun.branch ? ` · ${pipelineRun.branch}` : ""})
                 </Typography>
-                <Typography variant="body2">
+                <Typography variant="body2" noWrap sx={{ flexShrink: 0 }}>
                   {new Date(pipelineRun.startedAt).toLocaleTimeString()}
                 </Typography>
               </Stack>
