@@ -1,11 +1,11 @@
 import { Box, Button, Paper, Stack, Typography } from "@mui/material"
 import AddIcon from "@mui/icons-material/Add"
 import StageCard from "./StageCard"
-import type { CheckPipelineStage, PipelineRun } from "./types"
-import type { Operation } from "../../types"
+import { getStageRun } from "./utils"
+import type { Operation, PipelineRun, PipelineStage } from "../../types"
 
 type PipelineStageListProps = {
-  stages: CheckPipelineStage[]
+  stages: PipelineStage[]
   operations: Operation[]
   isRunning: boolean
   pipelineRun: PipelineRun | null
@@ -15,6 +15,7 @@ type PipelineStageListProps = {
   onAddJob: (stageId: string) => void
   onUpdateJob: (stageId: string, jobId: string, operationId: string) => void
   onRemoveJob: (stageId: string, jobId: string) => void
+  onInspectJobOutput: (processRunId: string) => void
 }
 
 export default function PipelineStageList({
@@ -28,6 +29,7 @@ export default function PipelineStageList({
   onAddJob,
   onUpdateJob,
   onRemoveJob,
+  onInspectJobOutput,
 }: PipelineStageListProps) {
   if (stages.length === 0) {
     return (
@@ -82,12 +84,13 @@ export default function PipelineStageList({
               index={index}
               operations={operations}
               isRunning={isRunning}
-              pipelineRun={pipelineRun}
+              stageRun={getStageRun(stage.id, pipelineRun)}
               onRename={(name) => onRenameStage(stage.id, name)}
               onRemove={() => onRemoveStage(stage.id)}
               onAddJob={() => onAddJob(stage.id)}
               onUpdateJob={(jobId, operationId) => onUpdateJob(stage.id, jobId, operationId)}
               onRemoveJob={(jobId) => onRemoveJob(stage.id, jobId)}
+              onInspectJobOutput={onInspectJobOutput}
             />
 
             {index < stages.length - 1 && (

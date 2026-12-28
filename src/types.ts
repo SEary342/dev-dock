@@ -175,6 +175,84 @@ export type DiscoveredScript = {
   repository: string
 }
 
+type PipelineJob = {
+  id: string
+  operationId: string
+  values?: Record<string, OperationArgValue>
+  presetId?: string
+}
+
+export type PipelineStage = {
+  id: string
+  name: string
+  jobs: PipelineJob[]
+}
+
+export type ProjectPipeline = {
+  id: string
+  repositoryId: string
+  stages: PipelineStage[]
+  updatedAt: string
+}
+
+type PipelineRunStatus = "running" | "passed" | "failed" | "cancelled"
+
+export type PipelineStageStatus =
+  | "queued"
+  | "running"
+  | "passed"
+  | "failed"
+  | "cancelled"
+  | "skipped"
+
+export type PipelineJobStatus =
+  | "queued"
+  | "running"
+  | "passed"
+  | "failed"
+  | "cancelled"
+  | "skipped"
+
+type PipelineJobRun = {
+  jobId: string
+  operationId: string
+  operationName: string
+  processRunId?: string
+  status: PipelineJobStatus
+  startedAt?: string
+  endedAt?: string
+  exitCode?: number
+  errorSummary?: string
+}
+
+export type PipelineStageRun = {
+  stageId: string
+  stageName: string
+  status: PipelineStageStatus
+  startedAt?: string
+  endedAt?: string
+  jobs: PipelineJobRun[]
+}
+
+export type PipelineRun = {
+  runId: string
+  pipelineId: string
+  pipelineUpdatedAt: string
+  repositoryId: string
+  contextId: string
+  contextLabel: string
+  workingDir: string
+  branch: string
+  status: PipelineRunStatus
+  startedAt: string
+  endedAt?: string
+  stages: PipelineStageRun[]
+}
+
+export type PipelineEvent =
+  | { kind: "runUpdated"; run: PipelineRun }
+  | { kind: "jobOutput"; jobId: string; processRunId: string; data: string }
+
 export type WorkbenchConfig = {
   version: number
   globalSettings: GlobalSettings
@@ -186,4 +264,5 @@ export type WorkbenchConfig = {
   operationPresets: unknown[]
   contextEnvOverrides: unknown[]
   libraryScripts: LibraryScript[]
+  pipelines?: ProjectPipeline[]
 }

@@ -74,6 +74,8 @@ pub struct WorkbenchConfig {
     pub library_scripts: Vec<Value>,
     #[serde(default)]
     pub recent_runs: Vec<Value>,
+    #[serde(default)]
+    pub pipelines: Vec<crate::pipelines::ProjectPipeline>,
     #[serde(flatten)]
     pub unknown: Map<String, Value>,
 }
@@ -92,6 +94,7 @@ impl Default for WorkbenchConfig {
             context_env_overrides: Vec::new(),
             library_scripts: Vec::new(),
             recent_runs: Vec::new(),
+            pipelines: Vec::new(),
             unknown: Map::new(),
         }
     }

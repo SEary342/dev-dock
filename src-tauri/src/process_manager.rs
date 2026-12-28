@@ -112,7 +112,7 @@ pub struct RecentRun {
     command: String,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ProcessManager {
     runs: Arc<Mutex<HashMap<String, ActiveRun>>>,
     recent: Arc<Mutex<HashMap<String, RecentRun>>>,
@@ -209,6 +209,25 @@ impl ProcessManager {
         app: &tauri::AppHandle<R>,
         request: StartRunRequest,
         on_event: Channel<ProcessEvent>,
+    ) -> Result<(), String> {
+        let sink: Arc<dyn Fn(ProcessEvent) + Send + Sync> =
+            Arc::new(move |event| send_event(&on_event, event));
+        self.start_with_sink(app, request, sink)
+    }
+
+    pub(crate) fn validate_request<R: tauri::Runtime>(
+        &self,
+        app: &tauri::AppHandle<R>,
+        request: &StartRunRequest,
+    ) -> Result<(), String> {
+        build_command_plan(app, request).map(|_| ())
+    }
+
+    pub(crate) fn start_with_sink<R: tauri::Runtime>(
+        &self,
+        app: &tauri::AppHandle<R>,
+        request: StartRunRequest,
+        on_event: Arc<dyn Fn(ProcessEvent) + Send + Sync>,
     ) -> Result<(), String> {
         if request.run_id.trim().is_empty() {
             return Err("Run ID cannot be empty".to_string());
@@ -358,12 +377,9 @@ impl ProcessManager {
         if let Err(error) =
             Self::persist_recent_run(app, &self.config_lock, &self.recent, &request.run_id)
         {
-            send_event(
-                &on_event,
-                ProcessEvent::Error {
-                    message: format!("Could not persist run: {error}"),
-                },
-            );
+            on_event(ProcessEvent::Error {
+                message: format!("Could not persist run: {error}"),
+            });
         }
 
         self.runs
@@ -379,7 +395,7 @@ impl ProcessManager {
                 },
             );
 
-        send_event(&on_event, ProcessEvent::Started);
+        on_event(ProcessEvent::Started);
 
         let runs = Arc::clone(&self.runs);
         let recent = Arc::clone(&self.recent);
@@ -393,18 +409,15 @@ impl ProcessManager {
                 if count == 0 {
                     break;
                 }
-                send_event(
-                    &on_event,
-                    ProcessEvent::Output {
-                        data: String::from_utf8_lossy(&buffer[..count]).into_owned(),
-                    },
-                );
+                on_event(ProcessEvent::Output {
+                    data: String::from_utf8_lossy(&buffer[..count]).into_owned(),
+                });
             }
 
             let status = child.wait();
             let stopped_now = stopped.load(Ordering::SeqCst);
             if stopped_now {
-                send_event(&on_event, ProcessEvent::Stopped);
+                on_event(ProcessEvent::Stopped);
                 Self::update_recent_status(&recent, &run_id, RunStatus::Stopped);
                 Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
             } else {
@@ -423,7 +436,7 @@ impl ProcessManager {
                             },
                         );
                         Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
-                        send_event(&on_event, ProcessEvent::Completed { exit_code });
+                        on_event(ProcessEvent::Completed { exit_code });
                     }
                     Err(error) => {
                         let message = format!("Could not wait for process: {error}");
@@ -435,7 +448,7 @@ impl ProcessManager {
                             },
                         );
                         Self::persist_recent_status(&app, &config_lock, &recent, &run_id);
-                        send_event(&on_event, ProcessEvent::Error { message });
+                        on_event(ProcessEvent::Error { message });
                     }
                 }
             }
@@ -503,7 +516,7 @@ impl ProcessManager {
         }
     }
 
-    fn stop(&self, run_id: &str) -> Result<(), String> {
+    pub(crate) fn stop(&self, run_id: &str) -> Result<(), String> {
         let mut runs = self
             .runs
             .lock()

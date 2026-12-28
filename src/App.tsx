@@ -28,10 +28,7 @@ import {
   type ActiveArea,
   type ProjectTab,
 } from "./components/AppShell"
-import {
-  initialDevDockCheckPipeline,
-  type CheckPipelineStage,
-} from "./components/ProjectCheckPipelineDesigner"
+import { usePipelineRuns } from "./hooks/usePipelineRuns"
 import { useProcessRuns } from "./hooks/useProcessRuns"
 import { useOperationActions } from "./hooks/useOperationActions"
 import { useWorkbenchDiscovery } from "./hooks/useWorkbenchDiscovery"
@@ -95,9 +92,6 @@ function App() {
   const [projectTab, setProjectTab] = useState<ProjectTab>("operations")
 
   const [operations, setOperations] = useState<Operation[]>([])
-  const [checkPipelines, setCheckPipelines] = useState<Record<string, CheckPipelineStage[]>>({
-    "dev-dock": initialDevDockCheckPipeline,
-  })
   const [registerDialogOpen, setRegisterDialogOpen] = useState(false)
   const [scripts, setScripts] = useState<LibraryScript[]>([])
   const [selectedScriptId, setSelectedScriptId] = useState("")
@@ -112,7 +106,6 @@ function App() {
 
   const activeContext =
     contexts.find((context) => context.id === activeContextId) ?? contexts[0] ?? emptyWorkingContext
-  const activeCheckPipeline = checkPipelines[activeContext.repoName] ?? []
 
   const {
     runs,
@@ -125,11 +118,30 @@ function App() {
     handleClearRun,
     handleCloseRun,
     handleCloseAllRuns,
+    upsertExternalRun,
+    openRunInDrawer,
   } = useProcessRuns({
     activeContext,
     autoExpandPtyOnRun: globalSettings.autoExpandPtyOnRun,
     setPtyOpen,
     setTrustPromptContextId,
+    reportBackendError,
+  })
+
+  const {
+    activePipeline,
+    activePipelineRun,
+    pipelineError,
+    clearPipelineError,
+    handleChangeStages,
+    handleStartPipeline,
+    handleCancelPipeline,
+    handleInspectJobOutput,
+  } = usePipelineRuns({
+    activeContext,
+    operations,
+    upsertExternalRun,
+    openRunInDrawer,
     reportBackendError,
   })
 
@@ -436,7 +448,9 @@ function App() {
           confirmModifyingOps={globalSettings.confirmModifyingOps}
           runs={runs}
           terminalRuns={terminalRuns}
-          activeCheckPipeline={activeCheckPipeline}
+          activeCheckPipeline={activePipeline.stages}
+          activePipelineRun={activePipelineRun}
+          pipelineError={pipelineError}
           selectedScriptId={selectedScriptId}
           globalSettings={globalSettings}
           ptyOpen={ptyOpen}
@@ -456,12 +470,12 @@ function App() {
           onUpdateOperation={handleUpdateOperation}
           onChangeGroup={moveContextToGroup}
           onChangeTrust={updateContextTrust}
-          onChangePipeline={(stages) =>
-            setCheckPipelines((previous) => ({
-              ...previous,
-              [activeContext.repoName]: stages,
-            }))
-          }
+          onRequestTrust={setTrustPromptContextId}
+          onChangePipeline={handleChangeStages}
+          onStartPipeline={handleStartPipeline}
+          onCancelPipeline={handleCancelPipeline}
+          onClearPipelineError={clearPipelineError}
+          onInspectJobOutput={handleInspectJobOutput}
           onSelectScript={setSelectedScriptId}
           onAddScript={(created) => {
             void createLibraryScript(created)

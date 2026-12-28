@@ -7,7 +7,10 @@ import type {
   LibraryScript,
   Operation,
   OperationArgValue,
+  PipelineEvent,
+  PipelineRun,
   ProcessEvent,
+  ProjectPipeline,
   RecentRun,
   RepositoryDetails,
   RepositoryGitMetadata,
@@ -134,6 +137,45 @@ export const resizePty = (runId: string, cols: number, rows: number) =>
 export const stopRun = (runId: string) => invoke<void>("stop_run", { runId })
 
 export const listRecentRuns = () => invoke<RecentRun[]>("list_recent_runs")
+
+export const loadPipeline = (repositoryId: string) =>
+  invoke<ProjectPipeline | null>("load_pipeline", { repositoryId })
+
+export const savePipeline = (pipeline: ProjectPipeline) =>
+  invoke<ProjectPipeline>("save_pipeline", { pipeline })
+
+export const startPipelineRun = (
+  runId: string,
+  pipeline: ProjectPipeline,
+  context: WorkingContext,
+  operations: Operation[],
+  onEvent: (event: PipelineEvent) => void,
+) => {
+  const channel = new Channel<PipelineEvent>()
+  channel.onmessage = onEvent
+  return invoke<PipelineRun>("start_pipeline_run", {
+    request: {
+      runId,
+      pipeline,
+      context: {
+        id: context.id,
+        repoName: context.repoName,
+        label: context.label,
+        branch: context.branch,
+        path: context.path,
+        commonGitDir: context.commonGitDir,
+      },
+      operations,
+    },
+    onEvent: channel,
+  })
+}
+
+export const cancelPipelineRun = (runId: string) =>
+  invoke<void>("cancel_pipeline_run", { runId })
+
+export const listPipelineRuns = (repositoryId?: string) =>
+  invoke<PipelineRun[]>("list_pipeline_runs", { repositoryId: repositoryId ?? null })
 
 export const mapDiscoveredRepositories = (
   discovered: DiscoveredRepository[],

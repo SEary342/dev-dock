@@ -1,33 +1,76 @@
-import { useState } from "react"
-import { Box, Button, Divider, Stack, Typography } from "@mui/material"
+import { useMemo, useState } from "react"
+import {
+  Alert,
+  Box,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+  Divider,
+  Stack,
+  Typography,
+} from "@mui/material"
 import PlayArrowIcon from "@mui/icons-material/PlayArrow"
+import StopIcon from "@mui/icons-material/Stop"
 import PipelineStageList from "./PipelineStageList"
 import StatusChip from "./StatusChip"
-import type { CheckPipelineStage, PipelineRun, ProjectCheckPipelineDesignerProps } from "./types"
+import type { ProjectCheckPipelineDesignerProps } from "./types"
 import { createId } from "./utils"
+import type { Operation, PipelineStage } from "../../types"
 
 export function ProjectCheckPipelineDesigner({
   context,
   operations,
   stages,
+  pipelineRun,
+  confirmModifyingOps,
+  errorMessage,
+  onClearError,
+  onRequestTrust,
   onChangeStages,
+  onStartPipeline,
+  onCancelPipeline,
+  onInspectJobOutput,
 }: ProjectCheckPipelineDesignerProps) {
-  const projectOperations = operations.filter(
-    (operation) => !operation.ownerRepo || operation.ownerRepo === context.repoName,
+  const [confirmOpen, setConfirmOpen] = useState(false)
+
+  const projectOperations = useMemo(
+    () =>
+      operations.filter(
+        (operation) =>
+          !operation.hidden && (!operation.ownerRepo || operation.ownerRepo === context.repoName),
+      ),
+    [context.repoName, operations],
   )
-  const [pipelineRun, setPipelineRun] = useState<PipelineRun | null>(null)
 
   const isRunning = pipelineRun?.status === "running"
   const hasJobs = stages.some((stage) => stage.jobs.length > 0)
 
-  const updateStages = (nextStages: CheckPipelineStage[]) => {
+  const destructiveOps = useMemo(() => {
+    const byId = new Map(projectOperations.map((op) => [op.id, op]))
+    const seen = new Set<string>()
+    const found: Operation[] = []
+    for (const stage of stages) {
+      for (const job of stage.jobs) {
+        const op = byId.get(job.operationId)
+        if (op?.destructive && !seen.has(op.id)) {
+          seen.add(op.id)
+          found.push(op)
+        }
+      }
+    }
+    return found
+  }, [projectOperations, stages])
+
+  const updateStages = (nextStages: PipelineStage[]) => {
     onChangeStages(nextStages)
-    setPipelineRun(null)
   }
 
   const updateStage = (
     stageId: string,
-    update: (stage: CheckPipelineStage) => CheckPipelineStage,
+    update: (stage: PipelineStage) => PipelineStage,
   ) => {
     updateStages(stages.map((stage) => (stage.id === stageId ? update(stage) : stage)))
   }
@@ -53,52 +96,17 @@ export function ProjectCheckPipelineDesigner({
     }))
   }
 
-  const runPipeline = async () => {
+  const handleRunClick = () => {
     if (isRunning || !hasJobs) return
-
-    const jobs = Object.fromEntries(
-      stages.flatMap((stage) => stage.jobs.map((job) => [job.id, "queued" as const])),
-    )
-
-    setPipelineRun({
-      status: "running",
-      activeStageIndex: 0,
-      startedAt: new Date().toISOString(),
-      jobs,
-    })
-
-    for (const [stageIndex, stage] of stages.entries()) {
-      setPipelineRun((previous) =>
-        previous
-          ? {
-              ...previous,
-              activeStageIndex: stageIndex,
-              jobs: {
-                ...previous.jobs,
-                ...Object.fromEntries(stage.jobs.map((job) => [job.id, "running" as const])),
-              },
-            }
-          : previous,
-      )
-
-      await Promise.all(
-        stage.jobs.map(() => new Promise<void>((resolve) => window.setTimeout(resolve, 650))),
-      )
-
-      setPipelineRun((previous) =>
-        previous
-          ? {
-              ...previous,
-              jobs: {
-                ...previous.jobs,
-                ...Object.fromEntries(stage.jobs.map((job) => [job.id, "passed" as const])),
-              },
-            }
-          : previous,
-      )
+    if (!context.trusted) {
+      onRequestTrust(context.id)
+      return
     }
-
-    setPipelineRun((previous) => (previous ? { ...previous, status: "passed" } : previous))
+    if (confirmModifyingOps && destructiveOps.length > 0) {
+      setConfirmOpen(true)
+      return
+    }
+    void onStartPipeline()
   }
 
   return (
@@ -124,7 +132,8 @@ export function ProjectCheckPipelineDesigner({
             {pipelineRun && (
               <Stack spacing={0} sx={{ mr: 1 }}>
                 <Typography variant="caption" color="text.secondary">
-                  Last run
+                  Last run ({pipelineRun.contextLabel}
+                  {pipelineRun.branch ? ` · ${pipelineRun.branch}` : ""})
                 </Typography>
                 <Typography variant="body2">
                   {new Date(pipelineRun.startedAt).toLocaleTimeString()}
@@ -132,21 +141,37 @@ export function ProjectCheckPipelineDesigner({
               </Stack>
             )}
 
-            {pipelineRun && (
-              <StatusChip status={pipelineRun.status === "passed" ? "passed" : "running"} />
-            )}
+            {pipelineRun && <StatusChip status={pipelineRun.status} />}
 
-            <Button
-              variant="contained"
-              size="medium"
-              startIcon={<PlayArrowIcon />}
-              onClick={() => void runPipeline()}
-              disabled={!hasJobs || isRunning}
-            >
-              {isRunning ? "Running…" : "Run pipeline"}
-            </Button>
+            {isRunning && pipelineRun ? (
+              <Button
+                variant="outlined"
+                color="error"
+                size="medium"
+                startIcon={<StopIcon />}
+                onClick={() => onCancelPipeline(pipelineRun.runId)}
+              >
+                Cancel
+              </Button>
+            ) : (
+              <Button
+                variant="contained"
+                size="medium"
+                startIcon={<PlayArrowIcon />}
+                onClick={handleRunClick}
+                disabled={!hasJobs || !context.id}
+              >
+                Run pipeline
+              </Button>
+            )}
           </Stack>
         </Stack>
+
+        {errorMessage && (
+          <Alert severity="error" onClose={onClearError}>
+            {errorMessage}
+          </Alert>
+        )}
 
         <Divider />
 
@@ -171,8 +196,33 @@ export function ProjectCheckPipelineDesigner({
               jobs: stage.jobs.filter((job) => job.id !== jobId),
             }))
           }
+          onInspectJobOutput={onInspectJobOutput}
         />
       </Stack>
+
+      <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Confirm modifying pipeline</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            This pipeline includes modifying operations:{" "}
+            {destructiveOps.map((op) => op.name).join(", ")}. Run against{" "}
+            <strong>{context.label}</strong> ({context.path})?
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmOpen(false)}>Cancel</Button>
+          <Button
+            color="warning"
+            variant="contained"
+            onClick={() => {
+              setConfirmOpen(false)
+              void onStartPipeline()
+            }}
+          >
+            Run pipeline
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   )
 }

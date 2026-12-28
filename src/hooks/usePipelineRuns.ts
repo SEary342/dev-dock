@@ -1,0 +1,234 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { cancelPipelineRun, listPipelineRuns, loadPipeline, savePipeline, startPipelineRun } from "../api"
+import { getCanonicalRepositoryId } from "../appLogic"
+import { emitTerminalOutput } from "../terminalOutput"
+import type {
+  Operation,
+  PipelineJobStatus,
+  PipelineRun,
+  PipelineStage,
+  ProjectPipeline,
+  RunStatus,
+  TerminalRun,
+  WorkingContext,
+} from "../types"
+
+type UsePipelineRunsOptions = {
+  activeContext: WorkingContext
+  operations: Operation[]
+  upsertExternalRun: (run: TerminalRun) => void
+  openRunInDrawer: (runId: string) => boolean
+  reportBackendError: (action: string, error: unknown) => void
+}
+
+function mapJobStatusToTerminalStatus(status: PipelineJobStatus): RunStatus | null {
+  switch (status) {
+    case "running":
+      return "running"
+    case "passed":
+      return "success"
+    case "failed":
+      return "failed"
+    case "cancelled":
+      return "stopped"
+    case "queued":
+    case "skipped":
+      return null
+  }
+}
+
+function createEmptyPipeline(repositoryId: string): ProjectPipeline {
+  return {
+    id: `pipeline-${crypto.randomUUID()}`,
+    repositoryId,
+    stages: [],
+    updatedAt: new Date().toISOString(),
+  }
+}
+
+export function usePipelineRuns({
+  activeContext,
+  operations,
+  upsertExternalRun,
+  openRunInDrawer,
+  reportBackendError,
+}: UsePipelineRunsOptions) {
+  const [pipelinesByRepo, setPipelinesByRepo] = useState<Record<string, ProjectPipeline>>({})
+  const [pipelineRunsByRepo, setPipelineRunsByRepo] = useState<Record<string, PipelineRun>>({})
+  const [pipelineError, setPipelineError] = useState<string | null>(null)
+  const jobOutputBufferRef = useRef<Map<string, string[]>>(new Map())
+
+  const repositoryId = getCanonicalRepositoryId(activeContext)
+
+  useEffect(() => {
+    if (!repositoryId || pipelinesByRepo[repositoryId]) return
+    let active = true
+    void loadPipeline(repositoryId)
+      .then((loaded) => {
+        if (!active) return
+        setPipelinesByRepo((previous) => {
+          if (previous[repositoryId]) return previous
+          return {
+            ...previous,
+            [repositoryId]: loaded ?? createEmptyPipeline(repositoryId),
+          }
+        })
+      })
+      .catch((error: unknown) => {
+        if (active) reportBackendError("load pipeline definition", error)
+      })
+    void listPipelineRuns(repositoryId)
+      .then((runs) => {
+        if (!active || runs.length === 0) return
+        setPipelineRunsByRepo((previous) =>
+          previous[repositoryId] ? previous : { ...previous, [repositoryId]: runs[0] },
+        )
+      })
+      .catch(() => {
+        // Non-fatal: runtime history may be empty.
+      })
+    return () => {
+      active = false
+    }
+  }, [pipelinesByRepo, reportBackendError, repositoryId])
+
+  const activePipeline =
+    (repositoryId ? pipelinesByRepo[repositoryId] : undefined) ??
+    createEmptyPipeline(repositoryId)
+
+  const activePipelineRun = repositoryId ? (pipelineRunsByRepo[repositoryId] ?? null) : null
+
+  const syncJobTerminalRuns = useCallback(
+    (run: PipelineRun) => {
+      for (const stage of run.stages) {
+        for (const job of stage.jobs) {
+          if (!job.processRunId) continue
+          const status = mapJobStatusToTerminalStatus(job.status)
+          if (!status) continue
+          upsertExternalRun({
+            id: job.processRunId,
+            operationId: job.operationId,
+            title: `${stage.stageName}: ${job.operationName}`,
+            contextId: run.contextId,
+            contextLabel: run.contextLabel,
+            branch: run.branch,
+            workingDir: run.workingDir,
+            command: job.operationName,
+            startedAt: job.startedAt ?? run.startedAt,
+            status,
+            duration: job.endedAt ? "complete" : "running",
+            clearCount: 0,
+          })
+        }
+      }
+    },
+    [upsertExternalRun],
+  )
+
+  const handleChangeStages = useCallback(
+    (stages: PipelineStage[]) => {
+      if (!repositoryId) return
+      setPipelineError(null)
+      const nextPipeline: ProjectPipeline = {
+        ...activePipeline,
+        repositoryId,
+        stages,
+        updatedAt: new Date().toISOString(),
+      }
+      setPipelinesByRepo((previous) => ({
+        ...previous,
+        [repositoryId]: nextPipeline,
+      }))
+      void savePipeline(nextPipeline)
+        .then((saved) => {
+          setPipelinesByRepo((previous) => ({
+            ...previous,
+            [repositoryId]: saved,
+          }))
+        })
+        .catch((error: unknown) => {
+          reportBackendError("save pipeline definition", error)
+        })
+    },
+    [activePipeline, reportBackendError, repositoryId],
+  )
+
+  const handleStartPipeline = useCallback(async () => {
+    if (!repositoryId || !activeContext.id) return
+    setPipelineError(null)
+    const runId = `pipeline-run-${Date.now()}`
+
+    try {
+      const savedPipeline = await savePipeline({
+        ...activePipeline,
+        repositoryId,
+      })
+      setPipelinesByRepo((previous) => ({
+        ...previous,
+        [repositoryId]: savedPipeline,
+      }))
+
+      const initialRun = await startPipelineRun(
+        runId,
+        savedPipeline,
+        activeContext,
+        operations,
+        (event) => {
+          if (event.kind === "runUpdated") {
+            setPipelineRunsByRepo((previous) => ({
+              ...previous,
+              [event.run.repositoryId]: event.run,
+            }))
+            syncJobTerminalRuns(event.run)
+          } else if (event.kind === "jobOutput") {
+            const chunks = jobOutputBufferRef.current.get(event.processRunId) ?? []
+            chunks.push(event.data)
+            jobOutputBufferRef.current.set(event.processRunId, chunks)
+            emitTerminalOutput(event.processRunId, event.data)
+          }
+        },
+      )
+
+      setPipelineRunsByRepo((previous) => ({
+        ...previous,
+        [initialRun.repositoryId]: initialRun,
+      }))
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error)
+      setPipelineError(message)
+    }
+  }, [activeContext, activePipeline, operations, repositoryId, syncJobTerminalRuns])
+
+  const handleCancelPipeline = useCallback(
+    (runId: string) => {
+      void cancelPipelineRun(runId).catch((error: unknown) =>
+        reportBackendError("cancel pipeline run", error),
+      )
+    },
+    [reportBackendError],
+  )
+
+  const handleInspectJobOutput = useCallback(
+    (processRunId: string) => {
+      const wasRestored = openRunInDrawer(processRunId)
+      if (wasRestored) {
+        const chunks = jobOutputBufferRef.current.get(processRunId)
+        if (chunks && chunks.length > 0) {
+          emitTerminalOutput(processRunId, chunks.join(""))
+        }
+      }
+    },
+    [openRunInDrawer],
+  )
+
+  return {
+    activePipeline,
+    activePipelineRun,
+    pipelineError,
+    clearPipelineError: useCallback(() => setPipelineError(null), []),
+    handleChangeStages,
+    handleStartPipeline,
+    handleCancelPipeline,
+    handleInspectJobOutput,
+  }
+}

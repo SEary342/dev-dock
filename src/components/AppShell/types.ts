@@ -3,10 +3,11 @@ import type {
   ContextGroup,
   LibraryScript,
   Operation,
+  PipelineRun,
+  PipelineStage,
   TerminalRun,
   WorkingContext,
 } from "../../types"
-import type { CheckPipelineStage } from "../ProjectCheckPipelineDesigner"
 
 export type ActiveArea = "project" | "scripts" | "docker" | "app-settings"
 export type ProjectTab = "operations" | "pipeline" | "settings"
@@ -66,7 +67,9 @@ export type PrimaryWorkspaceProps = {
   confirmModifyingOps: boolean
   runs: TerminalRun[]
   terminalRuns: TerminalRun[]
-  activeCheckPipeline: CheckPipelineStage[]
+  activeCheckPipeline: PipelineStage[]
+  activePipelineRun: PipelineRun | null
+  pipelineError: string | null
   selectedScriptId: string
   globalSettings: import("../../types").GlobalSettings
   ptyOpen: boolean
@@ -87,7 +90,12 @@ export type PrimaryWorkspaceProps = {
   onUpdateOperation: (operation: Operation) => void
   onChangeGroup: (contextId: string, groupId: string) => void
   onChangeTrust: (contextId: string, trusted: boolean) => void
-  onChangePipeline: (stages: CheckPipelineStage[]) => void
+  onRequestTrust: (contextId: string) => void
+  onChangePipeline: (stages: PipelineStage[]) => void
+  onStartPipeline: () => Promise<void> | void
+  onCancelPipeline: (runId: string) => void
+  onClearPipelineError: () => void
+  onInspectJobOutput: (processRunId: string) => void
   onSelectScript: (scriptId: string) => void
   onAddScript: (script: LibraryScript) => void
   onOpenGlobalSettings: () => void

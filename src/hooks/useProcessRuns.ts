@@ -239,6 +239,40 @@ export function useProcessRuns({
     setActiveRunId("")
   }, [handleStopRun, terminalRuns])
 
+  const upsertExternalRun = useCallback((externalRun: TerminalRun) => {
+    const mergeRun = (previous: TerminalRun[]): TerminalRun[] => {
+      const index = previous.findIndex((item) => item.id === externalRun.id)
+      if (index === -1) return [externalRun, ...previous]
+      const next = [...previous]
+      next[index] = {
+        ...next[index],
+        ...externalRun,
+        clearCount: next[index].clearCount,
+      }
+      return next
+    }
+    setRuns(mergeRun)
+    setTerminalRuns(mergeRun)
+  }, [])
+
+  const openRunInDrawer = useCallback(
+    (runId: string): boolean => {
+      const alreadyOpen = terminalRuns.some((item) => item.id === runId)
+      if (!alreadyOpen) {
+        const existingRun = runs.find((item) => item.id === runId)
+        if (existingRun) {
+          setTerminalRuns((previous) =>
+            previous.some((item) => item.id === runId) ? previous : [existingRun, ...previous],
+          )
+        }
+      }
+      setActiveRunId(runId)
+      setPtyOpen(true)
+      return !alreadyOpen
+    },
+    [runs, setPtyOpen, terminalRuns],
+  )
+
   return {
     runs,
     terminalRuns,
@@ -250,5 +284,7 @@ export function useProcessRuns({
     handleClearRun,
     handleCloseRun,
     handleCloseAllRuns,
+    upsertExternalRun,
+    openRunInDrawer,
   }
 }
