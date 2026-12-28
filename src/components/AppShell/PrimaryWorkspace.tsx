@@ -40,6 +40,8 @@ export default function PrimaryWorkspace({
   onRequestTrust,
   onChangePipeline,
   onStartPipeline,
+  onRetryStage,
+  onRetryJob,
   onCancelPipeline,
   onClearPipelineError,
   onInspectJobOutput,
@@ -110,6 +112,8 @@ export default function PrimaryWorkspace({
             onRequestTrust={onRequestTrust}
             onChangeStages={onChangePipeline}
             onStartPipeline={onStartPipeline}
+            onRetryStage={onRetryStage}
+            onRetryJob={onRetryJob}
             onCancelPipeline={onCancelPipeline}
             onInspectJobOutput={onInspectJobOutput}
           />

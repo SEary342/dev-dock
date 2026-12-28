@@ -206,13 +206,7 @@ export type PipelineStageStatus =
   | "cancelled"
   | "skipped"
 
-export type PipelineJobStatus =
-  | "queued"
-  | "running"
-  | "passed"
-  | "failed"
-  | "cancelled"
-  | "skipped"
+export type PipelineJobStatus = "queued" | "running" | "passed" | "failed" | "cancelled" | "skipped"
 
 type PipelineJobRun = {
   jobId: string

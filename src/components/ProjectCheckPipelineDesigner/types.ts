@@ -23,6 +23,8 @@ export type ProjectCheckPipelineDesignerProps = {
   onRequestTrust: (contextId: string) => void
   onChangeStages: (stages: PipelineStage[]) => void
   onStartPipeline: () => Promise<void> | void
+  onRetryStage: (stageId: string) => Promise<void> | void
+  onRetryJob: (stageId: string, jobId: string) => Promise<void> | void
   onCancelPipeline: (runId: string) => void
   onInspectJobOutput: (processRunId: string) => void
 }
@@ -38,5 +40,7 @@ export type StageCardProps = {
   onAddJob: () => void
   onUpdateJob: (jobId: string, operationId: string) => void
   onRemoveJob: (jobId: string) => void
+  onRetryStage: () => void
+  onRetryJob: (jobId: string) => void
   onInspectJobOutput: (processRunId: string) => void
 }

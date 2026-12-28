@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { cancelPipelineRun, listPipelineRuns, loadPipeline, savePipeline, startPipelineRun } from "../api"
+import {
+  cancelPipelineRun,
+  listPipelineRuns,
+  loadPipeline,
+  savePipeline,
+  startPipelineRun,
+} from "../api"
 import { getCanonicalRepositoryId } from "../appLogic"
 import { emitTerminalOutput } from "../terminalOutput"
 import type {
@@ -94,8 +100,7 @@ export function usePipelineRuns({
   }, [pipelinesByRepo, reportBackendError, repositoryId])
 
   const activePipeline =
-    (repositoryId ? pipelinesByRepo[repositoryId] : undefined) ??
-    createEmptyPipeline(repositoryId)
+    (repositoryId ? pipelinesByRepo[repositoryId] : undefined) ?? createEmptyPipeline(repositoryId)
 
   const activePipelineRun = repositoryId ? (pipelineRunsByRepo[repositoryId] ?? null) : null
 
@@ -156,10 +161,48 @@ export function usePipelineRuns({
     [activePipeline, reportBackendError, repositoryId],
   )
 
+  const runPipeline = useCallback(
+    async (pipeline: ProjectPipeline) => {
+      if (!repositoryId || !activeContext.id) return
+      setPipelineError(null)
+      const runId = `pipeline-run-${Date.now()}`
+
+      try {
+        const initialRun = await startPipelineRun(
+          runId,
+          pipeline,
+          activeContext,
+          operations,
+          (event) => {
+            if (event.kind === "runUpdated") {
+              setPipelineRunsByRepo((previous) => ({
+                ...previous,
+                [event.run.repositoryId]: event.run,
+              }))
+              syncJobTerminalRuns(event.run)
+            } else if (event.kind === "jobOutput") {
+              const chunks = jobOutputBufferRef.current.get(event.processRunId) ?? []
+              chunks.push(event.data)
+              jobOutputBufferRef.current.set(event.processRunId, chunks)
+              emitTerminalOutput(event.processRunId, event.data)
+            }
+          },
+        )
+
+        setPipelineRunsByRepo((previous) => ({
+          ...previous,
+          [initialRun.repositoryId]: initialRun,
+        }))
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error)
+        setPipelineError(message)
+      }
+    },
+    [activeContext, operations, repositoryId, syncJobTerminalRuns],
+  )
+
   const handleStartPipeline = useCallback(async () => {
     if (!repositoryId || !activeContext.id) return
-    setPipelineError(null)
-    const runId = `pipeline-run-${Date.now()}`
 
     try {
       const savedPipeline = await savePipeline({
@@ -171,36 +214,37 @@ export function usePipelineRuns({
         [repositoryId]: savedPipeline,
       }))
 
-      const initialRun = await startPipelineRun(
-        runId,
-        savedPipeline,
-        activeContext,
-        operations,
-        (event) => {
-          if (event.kind === "runUpdated") {
-            setPipelineRunsByRepo((previous) => ({
-              ...previous,
-              [event.run.repositoryId]: event.run,
-            }))
-            syncJobTerminalRuns(event.run)
-          } else if (event.kind === "jobOutput") {
-            const chunks = jobOutputBufferRef.current.get(event.processRunId) ?? []
-            chunks.push(event.data)
-            jobOutputBufferRef.current.set(event.processRunId, chunks)
-            emitTerminalOutput(event.processRunId, event.data)
-          }
-        },
-      )
-
-      setPipelineRunsByRepo((previous) => ({
-        ...previous,
-        [initialRun.repositoryId]: initialRun,
-      }))
+      await runPipeline(savedPipeline)
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error)
       setPipelineError(message)
     }
-  }, [activeContext, activePipeline, operations, repositoryId, syncJobTerminalRuns])
+  }, [activeContext, activePipeline, repositoryId, runPipeline])
+
+  const handleRetryStage = useCallback(
+    async (stageId: string) => {
+      const stage = activePipeline.stages.find((item) => item.id === stageId)
+      if (!stage) return
+      await runPipeline({
+        ...activePipeline,
+        stages: [stage],
+      })
+    },
+    [activePipeline, runPipeline],
+  )
+
+  const handleRetryJob = useCallback(
+    async (stageId: string, jobId: string) => {
+      const stage = activePipeline.stages.find((item) => item.id === stageId)
+      const job = stage?.jobs.find((item) => item.id === jobId)
+      if (!stage || !job) return
+      await runPipeline({
+        ...activePipeline,
+        stages: [{ ...stage, jobs: [job] }],
+      })
+    },
+    [activePipeline, runPipeline],
+  )
 
   const handleCancelPipeline = useCallback(
     (runId: string) => {
@@ -235,6 +279,8 @@ export function usePipelineRuns({
     clearPipelineError: useCallback(() => setPipelineError(null), []),
     handleChangeStages,
     handleStartPipeline,
+    handleRetryStage,
+    handleRetryJob,
     handleCancelPipeline,
     handleInspectJobOutput,
   }

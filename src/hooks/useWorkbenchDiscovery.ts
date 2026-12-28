@@ -191,7 +191,9 @@ export function useWorkbenchDiscovery({
 
         setContexts(discoveredContexts)
         const nextActive =
-          discoveredContexts.find((context) => context.id === (initialSelectedId || lastActiveId)) ??
+          discoveredContexts.find(
+            (context) => context.id === (initialSelectedId || lastActiveId),
+          ) ??
           discoveredContexts.find((context) => context.id === lastActiveId) ??
           discoveredContexts[0]
         setActiveContextId(nextActive?.id ?? "")

@@ -15,6 +15,8 @@ type PipelineStageListProps = {
   onAddJob: (stageId: string) => void
   onUpdateJob: (stageId: string, jobId: string, operationId: string) => void
   onRemoveJob: (stageId: string, jobId: string) => void
+  onRetryStage: (stageId: string) => void
+  onRetryJob: (stageId: string, jobId: string) => void
   onInspectJobOutput: (processRunId: string) => void
 }
 
@@ -29,6 +31,8 @@ export default function PipelineStageList({
   onAddJob,
   onUpdateJob,
   onRemoveJob,
+  onRetryStage,
+  onRetryJob,
   onInspectJobOutput,
 }: PipelineStageListProps) {
   if (stages.length === 0) {
@@ -90,6 +94,8 @@ export default function PipelineStageList({
               onAddJob={() => onAddJob(stage.id)}
               onUpdateJob={(jobId, operationId) => onUpdateJob(stage.id, jobId, operationId)}
               onRemoveJob={(jobId) => onRemoveJob(stage.id, jobId)}
+              onRetryStage={() => onRetryStage(stage.id)}
+              onRetryJob={(jobId) => onRetryJob(stage.id, jobId)}
               onInspectJobOutput={onInspectJobOutput}
             />
 

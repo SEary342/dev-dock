@@ -135,6 +135,8 @@ function App() {
     clearPipelineError,
     handleChangeStages,
     handleStartPipeline,
+    handleRetryStage,
+    handleRetryJob,
     handleCancelPipeline,
     handleInspectJobOutput,
   } = usePipelineRuns({
@@ -162,22 +164,21 @@ function App() {
     [contexts, searchValue],
   )
 
-  const { refreshingRepositories, hydrateContextJit, refreshRepositories } =
-    useWorkbenchDiscovery({
-      contexts,
-      activeContextId,
-      globalSettings,
-      setContexts,
-      setActiveContextId,
-      setGroups,
-      setOperations,
-      setScripts,
-      setSelectedScriptId,
-      setGlobalSettings,
-      setTrustPromptContextId,
-      setOpenEditorError,
-      reportBackendError,
-    })
+  const { refreshingRepositories, hydrateContextJit, refreshRepositories } = useWorkbenchDiscovery({
+    contexts,
+    activeContextId,
+    globalSettings,
+    setContexts,
+    setActiveContextId,
+    setGroups,
+    setOperations,
+    setScripts,
+    setSelectedScriptId,
+    setGlobalSettings,
+    setTrustPromptContextId,
+    setOpenEditorError,
+    reportBackendError,
+  })
 
   const updateGlobalSettings = (settings: GlobalSettings) => {
     setGlobalSettings(settings)
@@ -478,6 +479,8 @@ function App() {
           onRequestTrust={setTrustPromptContextId}
           onChangePipeline={handleChangeStages}
           onStartPipeline={handleStartPipeline}
+          onRetryStage={handleRetryStage}
+          onRetryJob={handleRetryJob}
           onCancelPipeline={handleCancelPipeline}
           onClearPipelineError={clearPipelineError}
           onInspectJobOutput={handleInspectJobOutput}

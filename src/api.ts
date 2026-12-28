@@ -171,8 +171,7 @@ export const startPipelineRun = (
   })
 }
 
-export const cancelPipelineRun = (runId: string) =>
-  invoke<void>("cancel_pipeline_run", { runId })
+export const cancelPipelineRun = (runId: string) => invoke<void>("cancel_pipeline_run", { runId })
 
 export const listPipelineRuns = (repositoryId?: string) =>
   invoke<PipelineRun[]>("list_pipeline_runs", { repositoryId: repositoryId ?? null })

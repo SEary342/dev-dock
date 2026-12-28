@@ -52,7 +52,10 @@ const stages: PipelineStage[] = [
   {
     id: "stage-1",
     name: "Checks",
-    jobs: [{ id: "job-1", operationId: "op-lint" }],
+    jobs: [
+      { id: "job-1", operationId: "op-lint" },
+      { id: "job-passed", operationId: "op-clean" },
+    ],
   },
   {
     id: "stage-2",
@@ -80,6 +83,8 @@ describe("ProjectCheckPipelineDesigner", () => {
         onRequestTrust={onRequestTrust}
         onChangeStages={vi.fn()}
         onStartPipeline={onStartPipeline}
+        onRetryStage={vi.fn()}
+        onRetryJob={vi.fn()}
         onCancelPipeline={vi.fn()}
         onInspectJobOutput={vi.fn()}
       />,
@@ -88,6 +93,33 @@ describe("ProjectCheckPipelineDesigner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run pipeline" }))
     expect(onRequestTrust).toHaveBeenCalledWith(context.id)
     expect(onStartPipeline).not.toHaveBeenCalled()
+  })
+
+  it("adds run controls for stages and jobs without run results", () => {
+    const onRetryStage = vi.fn()
+    const onRetryJob = vi.fn()
+
+    render(
+      <ProjectCheckPipelineDesigner
+        context={context}
+        operations={operations}
+        stages={stages}
+        pipelineRun={null}
+        confirmModifyingOps={false}
+        onRequestTrust={vi.fn()}
+        onChangeStages={vi.fn()}
+        onStartPipeline={vi.fn()}
+        onRetryStage={onRetryStage}
+        onRetryJob={onRetryJob}
+        onCancelPipeline={vi.fn()}
+        onInspectJobOutput={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Run Checks" }))
+    expect(onRetryStage).toHaveBeenCalledWith("stage-1")
+    fireEvent.click(screen.getByRole("button", { name: "Run Lint" }))
+    expect(onRetryJob).toHaveBeenCalledWith("stage-1", "job-1")
   })
 
   it("requires confirmation for destructive operations when confirmModifyingOps is enabled", () => {
@@ -103,6 +135,8 @@ describe("ProjectCheckPipelineDesigner", () => {
         onRequestTrust={vi.fn()}
         onChangeStages={vi.fn()}
         onStartPipeline={onStartPipeline}
+        onRetryStage={vi.fn()}
+        onRetryJob={vi.fn()}
         onCancelPipeline={vi.fn()}
         onInspectJobOutput={vi.fn()}
       />,
@@ -120,6 +154,8 @@ describe("ProjectCheckPipelineDesigner", () => {
   it("renders failed/skipped stage results and opens per-job output", () => {
     const onInspectJobOutput = vi.fn()
     const onCancelPipeline = vi.fn()
+    const onRetryStage = vi.fn()
+    const onRetryJob = vi.fn()
 
     const failedRun: PipelineRun = {
       runId: "pr-1",
@@ -147,6 +183,12 @@ describe("ProjectCheckPipelineDesigner", () => {
               status: "failed",
               exitCode: 1,
               errorSummary: "Exited with code 1",
+            },
+            {
+              jobId: "job-passed",
+              operationId: "op-clean",
+              operationName: "Clean",
+              status: "passed",
             },
           ],
         },
@@ -176,6 +218,8 @@ describe("ProjectCheckPipelineDesigner", () => {
         onRequestTrust={vi.fn()}
         onChangeStages={vi.fn()}
         onStartPipeline={vi.fn()}
+        onRetryStage={onRetryStage}
+        onRetryJob={onRetryJob}
         onCancelPipeline={onCancelPipeline}
         onInspectJobOutput={onInspectJobOutput}
       />,
@@ -185,6 +229,12 @@ describe("ProjectCheckPipelineDesigner", () => {
     expect(screen.getAllByText("Skipped").length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole("button", { name: "View output for Lint" }))
     expect(onInspectJobOutput).toHaveBeenCalledWith("pr-1:job-1")
+    fireEvent.click(screen.getByRole("button", { name: "Retry Checks" }))
+    expect(onRetryStage).toHaveBeenCalledWith("stage-1")
+    fireEvent.click(screen.getByRole("button", { name: "Retry Lint" }))
+    expect(onRetryJob).toHaveBeenCalledWith("stage-1", "job-1")
+    fireEvent.click(screen.getAllByRole("button", { name: "Retry Clean" })[0])
+    expect(onRetryJob).toHaveBeenCalledWith("stage-1", "job-passed")
   })
 
   it("allows cancelling an active pipeline run", () => {
@@ -228,6 +278,8 @@ describe("ProjectCheckPipelineDesigner", () => {
         onRequestTrust={vi.fn()}
         onChangeStages={vi.fn()}
         onStartPipeline={vi.fn()}
+        onRetryStage={vi.fn()}
+        onRetryJob={vi.fn()}
         onCancelPipeline={onCancelPipeline}
         onInspectJobOutput={vi.fn()}
       />,

@@ -31,10 +31,16 @@ export function ProjectCheckPipelineDesigner({
   onRequestTrust,
   onChangeStages,
   onStartPipeline,
+  onRetryStage,
+  onRetryJob,
   onCancelPipeline,
   onInspectJobOutput,
 }: ProjectCheckPipelineDesignerProps) {
-  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [confirmation, setConfirmation] = useState<{
+    operations: Operation[]
+    action: () => void
+    label: string
+  } | null>(null)
 
   const projectOperations = useMemo(
     () =>
@@ -68,10 +74,7 @@ export function ProjectCheckPipelineDesigner({
     onChangeStages(nextStages)
   }
 
-  const updateStage = (
-    stageId: string,
-    update: (stage: PipelineStage) => PipelineStage,
-  ) => {
+  const updateStage = (stageId: string, update: (stage: PipelineStage) => PipelineStage) => {
     updateStages(stages.map((stage) => (stage.id === stageId ? update(stage) : stage)))
   }
 
@@ -103,10 +106,49 @@ export function ProjectCheckPipelineDesigner({
       return
     }
     if (confirmModifyingOps && destructiveOps.length > 0) {
-      setConfirmOpen(true)
+      setConfirmation({
+        operations: destructiveOps,
+        action: () => void onStartPipeline(),
+        label: "Run pipeline",
+      })
       return
     }
     void onStartPipeline()
+  }
+
+  const requestRetry = (action: () => void, label: string, targetOperations: Operation[]) => {
+    if (isRunning) return
+    if (!context.trusted) {
+      onRequestTrust(context.id)
+      return
+    }
+    if (confirmModifyingOps && targetOperations.some((operation) => operation.destructive)) {
+      setConfirmation({
+        operations: targetOperations.filter((operation) => operation.destructive),
+        action,
+        label,
+      })
+      return
+    }
+    action()
+  }
+
+  const retryStage = (stageId: string) => {
+    const byId = new Map(projectOperations.map((operation) => [operation.id, operation]))
+    const stage = stages.find((item) => item.id === stageId)
+    if (!stage) return
+    const targetOperations = stage.jobs
+      .map((job) => byId.get(job.operationId))
+      .filter((operation): operation is Operation => Boolean(operation))
+    requestRetry(() => void onRetryStage(stageId), "Retry stage", targetOperations)
+  }
+
+  const retryJob = (stageId: string, jobId: string) => {
+    const stage = stages.find((item) => item.id === stageId)
+    const job = stage?.jobs.find((item) => item.id === jobId)
+    const operation = projectOperations.find((item) => item.id === job?.operationId)
+    if (!operation) return
+    requestRetry(() => void onRetryJob(stageId, jobId), "Retry job", [operation])
   }
 
   return (
@@ -200,30 +242,38 @@ export function ProjectCheckPipelineDesigner({
               jobs: stage.jobs.filter((job) => job.id !== jobId),
             }))
           }
+          onRetryStage={retryStage}
+          onRetryJob={retryJob}
           onInspectJobOutput={onInspectJobOutput}
         />
       </Stack>
 
-      <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} maxWidth="xs" fullWidth>
+      <Dialog
+        open={Boolean(confirmation)}
+        onClose={() => setConfirmation(null)}
+        maxWidth="xs"
+        fullWidth
+      >
         <DialogTitle>Confirm modifying pipeline</DialogTitle>
         <DialogContent>
           <DialogContentText>
             This pipeline includes modifying operations:{" "}
-            {destructiveOps.map((op) => op.name).join(", ")}. Run against{" "}
+            {confirmation?.operations.map((op) => op.name).join(", ")}. Run against{" "}
             <strong>{context.label}</strong> ({context.path})?
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirmOpen(false)}>Cancel</Button>
+          <Button onClick={() => setConfirmation(null)}>Cancel</Button>
           <Button
             color="warning"
             variant="contained"
             onClick={() => {
-              setConfirmOpen(false)
-              void onStartPipeline()
+              const action = confirmation?.action
+              setConfirmation(null)
+              action?.()
             }}
           >
-            Run pipeline
+            {confirmation?.label}
           </Button>
         </DialogActions>
       </Dialog>
